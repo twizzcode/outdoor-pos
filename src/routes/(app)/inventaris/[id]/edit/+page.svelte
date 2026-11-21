@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { goto } from '$app/navigation';
-	import { ArrowLeft, Archive, Check, Info, Plus, Save, Trash2 } from '@lucide/svelte';
+	import { ArrowLeft, Archive, Check, Plus, Save, Trash2 } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '#lib/components/ui/button';
 	import { Input } from '#lib/components/ui/input';

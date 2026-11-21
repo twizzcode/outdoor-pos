@@ -185,7 +185,7 @@
 				<Button href="/inventaris" variant="outline" class="justify-start">
 					<Box />Lihat inventaris
 				</Button>
-				<Button variant="outline" class="justify-start" disabled>
+				<Button href="/pengembalian" variant="outline" class="justify-start">
 					<RotateCcw />Catat pengembalian
 				</Button>
 			</Card.Content>

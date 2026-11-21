@@ -156,14 +156,7 @@
 							</Button>
 						{/snippet}
 					</DropdownMenu.Trigger><DropdownMenu.Content align="end">
-						<DropdownMenu.Item
-							onclick={() => toast.info('Duplikasi produk tersedia pada versi backend')}
-						>
-							Duplikasi produk
-						</DropdownMenu.Item><DropdownMenu.Separator /><DropdownMenu.Item
-							variant="destructive"
-							onclick={() => (archiveOpen = true)}
-						>
+						<DropdownMenu.Item variant="destructive" onclick={() => (archiveOpen = true)}>
 							<Trash2 />Arsipkan produk
 						</DropdownMenu.Item>
 					</DropdownMenu.Content>

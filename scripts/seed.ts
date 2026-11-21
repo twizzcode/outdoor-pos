@@ -17,211 +17,214 @@ import {
 	reservations,
 	returns
 } from '../src/lib/server/db/schema';
-import { customers as customerFixtures } from '../src/lib/customers/mock-data';
-import { inventoryProducts, productUnits as unitFixtures } from '../src/lib/inventory/mock-data';
-import { maintenanceRecords as maintenanceFixtures } from '../src/lib/maintenance/mock-data';
-import { reservations as reservationFixtures } from '../src/lib/reservations/mock-data';
-import { returnSummaries } from '../src/lib/returns/mock-data';
-import { rentalTransactions as transactionFixtures } from '../src/lib/transactions/mock-data';
 
 if (!process.env.SEED_ADMIN_PASSWORD) throw new Error('SEED_ADMIN_PASSWORD is not set');
 
-const ids = <T extends { id: string }>(rows: T[]) => new Map(rows.map((row) => [row.id, row.id]));
+const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(new Date());
+const day = (offset: number) => {
+	const date = new Date(`${today}T00:00:00Z`);
+	date.setUTCDate(date.getUTCDate() + offset);
+	return date.toISOString().slice(0, 10);
+};
 
 await db.transaction(async (tx) => {
-	const categoryNames = [...new Set(inventoryProducts.map((product) => product.category))];
-	const insertedCategories = await tx
+	const categoryRows = await tx
 		.insert(categories)
-		.values(categoryNames.map((name) => ({ name })))
+		.values([{ name: 'Tenda' }, { name: 'Sepatu' }, { name: 'Tas & Carrier' }])
 		.returning();
-	const categoryIds = new Map(insertedCategories.map((row) => [row.name, row.id]));
+	const categoryIds = new Map(categoryRows.map((row) => [row.name, row.id]));
 
 	const customerRows = await tx
 		.insert(customers)
-		.values(
-			customerFixtures.map((item) => ({
-				code: item.code,
-				name: item.name,
-				phone: item.phone,
-				email: item.email,
-				address: item.address,
-				identityNumber: item.identityNumber,
-				emergencyContact: item.emergencyContact,
-				status: item.status,
-				notes: item.notes
-			}))
-		)
+		.values([
+			{
+				code: 'CUS-0001',
+				name: 'Alya Rahma',
+				phone: '0851-2244-6688',
+				email: 'alya@example.com',
+				address: 'Yogyakarta',
+				identityNumber: '3400000000000001',
+				emergencyContact: '0851-0000-1111',
+				notes: ''
+			},
+			{
+				code: 'CUS-0002',
+				name: 'Bagas Wicaksono',
+				phone: '0878-5511-2200',
+				email: 'bagas@example.com',
+				address: 'Sleman',
+				identityNumber: '3400000000000002',
+				emergencyContact: '0878-0000-2222',
+				notes: ''
+			}
+		])
 		.returning();
-	const customerIds = new Map(customerFixtures.map((item, i) => [item.id, customerRows[i].id]));
 
-	const productIds = new Map<string, string>();
-	const variantIds = new Map<string, string>();
-	for (const fixture of inventoryProducts) {
-		const [product] = await tx
+	async function product(
+		name: string,
+		sku: string,
+		category: string,
+		trackingMode: 'quantity' | 'unit',
+		variants: { name: string; sku: string; price: number; extra: number; stock: number }[]
+	) {
+		const [row] = await tx
 			.insert(products)
 			.values({
-				categoryId: categoryIds.get(fixture.category)!,
-				name: fixture.name,
-				sku: fixture.sku,
-				brand: fixture.brand,
-				description: fixture.description,
-				icon: fixture.icon,
-				trackingMode: fixture.trackingMode
+				categoryId: categoryIds.get(category)!,
+				name,
+				sku,
+				trackingMode,
+				description: `${name} untuk kegiatan outdoor.`
 			})
 			.returning();
-		productIds.set(fixture.id, product.id);
 		const variantRows = await tx
 			.insert(productVariants)
 			.values(
-				fixture.variants.map((variant) => ({
-					productId: product.id,
-					sku: variant.sku,
+				variants.map((variant) => ({
+					productId: row.id,
 					name: variant.name,
-					packagePrice: variant.packagePrice,
-					extraDailyPrice: variant.extraDailyPrice
+					sku: variant.sku,
+					packagePrice: variant.price,
+					extraDailyPrice: variant.extra
 				}))
 			)
 			.returning();
-		fixture.variants.forEach((variant, i) => variantIds.set(variant.id, variantRows[i].id));
-		if (fixture.trackingMode === 'quantity') {
+		if (trackingMode === 'quantity')
 			await tx.insert(inventoryMovements).values(
-				fixture.variants.map((variant) => ({
-					variantId: variantIds.get(variant.id)!,
-					quantity: variant.stock,
+				variantRows.map((variant, index) => ({
+					variantId: variant.id,
+					quantity: variants[index].stock,
 					type: 'seed',
 					reason: 'Stok awal'
 				}))
 			);
-		}
+		return { row, variantRows };
 	}
 
-	const unitRows = await tx
+	const tenda = await product('Tenda Dome', 'TENDA-DOME', 'Tenda', 'quantity', [
+		{ name: '2 Orang', sku: 'TENDA-DOME-2', price: 150_000, extra: 30_000, stock: 4 },
+		{ name: '4 Orang', sku: 'TENDA-DOME-4', price: 200_000, extra: 40_000, stock: 3 }
+	]);
+	const sepatu = await product('Sepatu Hiking', 'SEPATU-HIKING', 'Sepatu', 'quantity', [
+		{ name: '39', sku: 'SEPATU-HIKING-39', price: 85_000, extra: 25_000, stock: 5 },
+		{ name: '40', sku: 'SEPATU-HIKING-40', price: 85_000, extra: 25_000, stock: 5 }
+	]);
+	const carrier = await product('Carrier 60L', 'CARRIER-60L', 'Tas & Carrier', 'unit', [
+		{ name: 'Standar', sku: 'CARRIER-60L-S', price: 120_000, extra: 35_000, stock: 0 }
+	]);
+	const carrierUnits = await tx
 		.insert(inventoryUnits)
-		.values(
-			unitFixtures.map((unit) => ({
-				variantId: variantIds.get(unit.variantId)!,
-				code: unit.code,
-				condition: unit.condition,
-				location: unit.location
-			}))
-		)
+		.values([
+			{ variantId: carrier.variantRows[0].id, code: 'CAR-60L-01', location: 'Rak A' },
+			{ variantId: carrier.variantRows[0].id, code: 'CAR-60L-02', location: 'Rak A' }
+		])
 		.returning();
-	const unitIds = new Map(unitFixtures.map((item, i) => [item.code, unitRows[i].id]));
 
-	const reservationIds = new Map<string, string>();
-	for (const fixture of reservationFixtures) {
-		const [reservation] = await tx
-			.insert(reservations)
-			.values({
-				code: fixture.code,
-				customerId: customerIds.get(fixture.customerId)!,
-				startDate: fixture.startDate,
-				returnDate: fixture.returnDate,
-				pickupTime: fixture.pickupTime,
-				status: fixture.status,
-				deposit: fixture.deposit,
-				notes: fixture.notes
-			})
-			.returning();
-		reservationIds.set(fixture.id, reservation.id);
-		await tx.insert(reservationItems).values(
-			fixture.items.map((item) => ({
-				reservationId: reservation.id,
-				variantId: variantIds.get(item.variantId)!,
-				quantity: item.quantity,
-				productName: item.productName,
-				variantName: item.variantName,
-				packagePrice: item.packagePrice,
-				extraDailyPrice: item.extraDailyPrice
-			}))
-		);
-	}
+	const [reservation] = await tx
+		.insert(reservations)
+		.values({
+			code: 'RSV-SEED-001',
+			customerId: customerRows[0].id,
+			startDate: day(1),
+			returnDate: day(3),
+			pickupTime: '08:00',
+			status: 'Dikonfirmasi',
+			deposit: 100_000,
+			notes: 'Ambil pagi.'
+		})
+		.returning();
+	await tx.insert(reservationItems).values({
+		reservationId: reservation.id,
+		variantId: tenda.variantRows[0].id,
+		productName: 'Tenda Dome',
+		variantName: '2 Orang',
+		quantity: 1,
+		packagePrice: 150_000,
+		extraDailyPrice: 30_000
+	});
 
-	const transactionIds = new Map<string, string>();
-	const transactionItemIds = new Map<string, string>();
-	for (const fixture of transactionFixtures) {
-		const [transaction] = await tx
-			.insert(rentalTransactions)
-			.values({
-				code: fixture.code,
-				customerId: customerIds.get(fixture.customerId)!,
-				startDate: fixture.startDate,
-				returnDate: fixture.returnDate,
-				status: fixture.status === 'Terlambat' ? 'Sedang disewa' : fixture.status,
-				paymentMethod: fixture.paymentMethod,
-				discount: fixture.discount,
-				deposit: fixture.deposit,
-				notes: fixture.notes ?? '',
-				completedAt: fixture.status === 'Selesai' ? new Date('2026-11-16T10:42:00Z') : null
-			})
-			.returning();
-		transactionIds.set(fixture.id, transaction.id);
-		for (const item of fixture.items) {
-			const [row] = await tx
-				.insert(rentalItems)
-				.values({
-					transactionId: transaction.id,
-					variantId: variantIds.get(item.variantId)!,
-					productName: item.productName,
-					variantName: item.variantName,
-					quantity: item.quantity,
-					packagePrice: item.packagePrice,
-					extraDailyPrice: item.extraDailyPrice
-				})
-				.returning();
-			transactionItemIds.set(item.id, row.id);
-			for (const code of item.unitCodes) {
-				const unitId = unitIds.get(code);
-				if (unitId) await tx.insert(rentalItemUnits).values({ rentalItemId: row.id, unitId });
-			}
-		}
-		if (fixture.paid > 0) {
-			await tx.insert(payments).values({
-				transactionId: transaction.id,
-				amount: fixture.paid,
-				method: fixture.paymentMethod,
-				kind: 'rental',
-				note: 'Pembayaran awal seed'
-			});
-		}
-	}
+	const [active] = await tx
+		.insert(rentalTransactions)
+		.values({
+			code: 'RNT-SEED-001',
+			customerId: customerRows[1].id,
+			startDate: day(-1),
+			returnDate: day(2),
+			status: 'Sedang disewa',
+			paymentMethod: 'Tunai',
+			deposit: 50_000
+		})
+		.returning();
+	const [activeItem] = await tx
+		.insert(rentalItems)
+		.values({
+			transactionId: active.id,
+			variantId: sepatu.variantRows[0].id,
+			productName: 'Sepatu Hiking',
+			variantName: '39',
+			quantity: 1,
+			packagePrice: 85_000,
+			extraDailyPrice: 25_000
+		})
+		.returning();
+	void activeItem;
+	await tx.insert(payments).values([
+		{ transactionId: active.id, amount: 85_000, method: 'Tunai', kind: 'rental' },
+		{ transactionId: active.id, amount: 50_000, method: 'Tunai', kind: 'deposit' }
+	]);
 
-	const returnIds = new Map<string, string>();
-	for (const fixture of returnSummaries) {
-		const [row] = await tx
-			.insert(returns)
-			.values({
-				transactionId: transactionIds.get(fixture.transactionId)!,
-				status: fixture.status === 'Selesai' ? 'Selesai' : 'Menunggu',
-				actualReturnDate: fixture.actualReturnDate,
-				completedAt: fixture.status === 'Selesai' ? new Date('2026-11-16T10:42:00Z') : null
-			})
-			.returning();
-		returnIds.set(fixture.transactionId, row.id);
-	}
-
-	for (const fixture of maintenanceFixtures) {
-		const productFixture = inventoryProducts.find((item) => item.id === fixture.productId)!;
-		const variantFixture = productFixture.variants.find(
-			(item) => item.name === fixture.variantName || productFixture.variants.length === 1
-		)!;
-		await tx.insert(maintenanceRecords).values({
-			unitId: unitIds.get(fixture.unitCode),
-			variantId: variantIds.get(variantFixture.id)!,
-			status: fixture.status,
-			damageLevel: fixture.damageLevel,
-			issue: fixture.issue,
-			source: fixture.source,
-			location: fixture.location,
-			assignee: fixture.assignee,
-			estimatedCost: fixture.estimatedCost,
-			actualCost: fixture.actualCost,
-			actions: fixture.actions,
-			notes: fixture.notes,
-			startedAt: fixture.startedAt ? new Date('2026-11-18T02:00:00Z') : null,
-			completedAt: fixture.completedAt ? new Date('2026-11-12T07:10:00Z') : null
-		});
-	}
+	const [finished] = await tx
+		.insert(rentalTransactions)
+		.values({
+			code: 'RNT-SEED-002',
+			customerId: customerRows[0].id,
+			startDate: day(-5),
+			returnDate: day(-3),
+			status: 'Selesai',
+			paymentMethod: 'Transfer',
+			deposit: 100_000,
+			completedAt: new Date()
+		})
+		.returning();
+	const [finishedItem] = await tx
+		.insert(rentalItems)
+		.values({
+			transactionId: finished.id,
+			variantId: carrier.variantRows[0].id,
+			productName: 'Carrier 60L',
+			variantName: 'Standar',
+			quantity: 1,
+			packagePrice: 120_000,
+			extraDailyPrice: 35_000
+		})
+		.returning();
+	await tx.insert(rentalItemUnits).values({
+		rentalItemId: finishedItem.id,
+		unitId: carrierUnits[0].id
+	});
+	await tx.insert(payments).values([
+		{ transactionId: finished.id, amount: 120_000, method: 'Transfer', kind: 'rental' },
+		{ transactionId: finished.id, amount: 100_000, method: 'Transfer', kind: 'deposit' },
+		{ transactionId: finished.id, amount: 100_000, method: 'Transfer', kind: 'refund' }
+	]);
+	await tx
+		.insert(returns)
+		.values({
+			transactionId: finished.id,
+			status: 'Selesai',
+			actualReturnDate: day(-3),
+			completedAt: new Date()
+		})
+		.returning();
+	await tx.insert(maintenanceRecords).values({
+		unitId: carrierUnits[1].id,
+		variantId: carrier.variantRows[0].id,
+		status: 'Menunggu perbaikan',
+		damageLevel: 'Ringan',
+		issue: 'Resleting perlu diperiksa',
+		source: 'Pemeriksaan rutin',
+		location: 'Area perawatan'
+	});
 });
 
 const auth = betterAuth({
@@ -230,8 +233,6 @@ const auth = betterAuth({
 	database: drizzleAdapter(db, { provider: 'pg' }),
 	emailAndPassword: { enabled: true }
 });
-const existing = await auth.api.getSession({ headers: new Headers() }).catch(() => null);
-void existing;
 try {
 	await auth.api.signUpEmail({
 		body: {

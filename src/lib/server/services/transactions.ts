@@ -1,7 +1,6 @@
 import { and, asc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { db } from '../db';
 import {
-	categories,
 	customers,
 	inventoryMovements,
 	inventoryUnits,

@@ -10,7 +10,9 @@ if (process.env.CONFIRM_DB_RESET !== 'outdoor-pos') {
 if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is not set');
 
 const client = postgres(process.env.DATABASE_URL, { max: 1 });
-await client.unsafe('drop schema public cascade; create schema public');
+await client.unsafe(
+	'drop schema public cascade; drop schema if exists drizzle cascade; create schema public'
+);
 await client.end();
 await migrate(db, { migrationsFolder: 'drizzle' });
 await appClient.end();

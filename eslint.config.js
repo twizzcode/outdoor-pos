@@ -38,7 +38,12 @@ export default defineConfig(
 		// 'svelte/button-has-type': 'error'
 		rules: {
 			// UI primitives accept both internal resolved URLs and external URLs.
-			'svelte/no-navigation-without-resolve': 'off'
+			'svelte/no-navigation-without-resolve': 'off',
+			// Intentional unused parameters are marked with a leading underscore.
+			'@typescript-eslint/no-unused-vars': [
+				'error',
+				{ argsIgnorePattern: '^_', varsIgnorePattern: '^_' }
+			]
 		}
 	}
 );

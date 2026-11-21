@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
-	import { goto } from '$app/navigation';
+	import { goto, invalidateAll } from '$app/navigation';
 	import {
 		Ban,
 		CircleUserRound,
@@ -41,6 +41,19 @@
 
 	function editRoute(id: string) {
 		return resolve('/(app)/pelanggan/[id]/edit', { id });
+	}
+
+	async function toggleStatus(id: string, current: string) {
+		const body = new FormData();
+		body.set('id', id);
+		body.set('status', current === 'Aktif' ? 'Diblokir' : 'Aktif');
+		const response = await fetch('?/status', { method: 'POST', body });
+		if (!response.ok) {
+			toast.error('Status pelanggan gagal diperbarui');
+			return;
+		}
+		await invalidateAll();
+		toast.success(current === 'Aktif' ? 'Pelanggan diblokir' : 'Blokir pelanggan dibuka');
 	}
 </script>
 
@@ -155,12 +168,7 @@
 													Edit pelanggan
 												</DropdownMenu.Item><DropdownMenu.Separator /><DropdownMenu.Item
 													variant="destructive"
-													onclick={() =>
-														toast.info(
-															customer.status === 'Aktif'
-																? 'Pelanggan diblokir secara mock'
-																: 'Blokir pelanggan dibuka secara mock'
-														)}
+													onclick={() => toggleStatus(customer.id, customer.status)}
 												>
 													{customer.status === 'Aktif' ? 'Blokir pelanggan' : 'Buka blokir'}
 												</DropdownMenu.Item>
