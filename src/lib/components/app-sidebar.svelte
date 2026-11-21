@@ -17,6 +17,17 @@
 	import * as Sidebar from '#lib/components/ui/sidebar';
 	import { Badge } from '#lib/components/ui/badge';
 	import { Avatar, AvatarFallback } from '#lib/components/ui/avatar';
+	import type { User } from 'better-auth';
+
+	let { user }: { user: User } = $props();
+	const initials = $derived(
+		user.name
+			.split(/\s+/)
+			.map((part) => part[0])
+			.join('')
+			.slice(0, 2)
+			.toUpperCase()
+	);
 
 	const mainItems = [
 		{ title: 'Dashboard', href: '/dashboard', route: '/(app)/dashboard', icon: LayoutDashboard },
@@ -97,15 +108,22 @@
 				</Sidebar.MenuButton>
 			</Sidebar.MenuItem>
 			<Sidebar.MenuItem>
-				<Sidebar.MenuButton size="lg" tooltipContent="Admin OutdoorPOS">
+				<Sidebar.MenuButton size="lg" tooltipContent={user.name}>
 					<Avatar class="size-8 rounded-lg">
-						<AvatarFallback class="rounded-lg">AO</AvatarFallback>
+						<AvatarFallback class="rounded-lg">{initials}</AvatarFallback>
 					</Avatar>
 					<span class="grid flex-1 text-left leading-tight">
-						<span class="truncate font-medium">Admin OutdoorPOS</span>
-						<span class="truncate text-xs text-muted-foreground">admin@outdoorpos.id</span>
+						<span class="truncate font-medium">{user.name}</span>
+						<span class="truncate text-xs text-muted-foreground">{user.email}</span>
 					</span>
 				</Sidebar.MenuButton>
+			</Sidebar.MenuItem>
+			<Sidebar.MenuItem>
+				<form method="POST" action="/login?/logout">
+					<Sidebar.MenuButton tooltipContent="Keluar">
+						<span>Keluar</span>
+					</Sidebar.MenuButton>
+				</form>
 			</Sidebar.MenuItem>
 		</Sidebar.Menu>
 	</Sidebar.Footer>

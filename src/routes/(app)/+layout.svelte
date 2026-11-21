@@ -4,11 +4,11 @@
 	import AppSidebar from '#lib/components/app-sidebar.svelte';
 	import AppHeader from '#lib/components/app-header.svelte';
 
-	let { children }: LayoutProps = $props();
+	let { children, data }: LayoutProps = $props();
 </script>
 
 <Sidebar.Provider>
-	<AppSidebar />
+	<AppSidebar user={data.user} />
 	<Sidebar.Inset class="min-w-0 overflow-hidden">
 		<AppHeader />
 		<main class="flex-1 bg-muted/30 p-4 md:p-6 lg:p-8">
