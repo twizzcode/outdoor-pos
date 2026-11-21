@@ -14,6 +14,7 @@ export type ProductVariant = {
 	extraDailyPrice: number;
 	stock: number;
 	available: number;
+	lowStockThreshold?: number;
 };
 
 export type InventoryProduct = {

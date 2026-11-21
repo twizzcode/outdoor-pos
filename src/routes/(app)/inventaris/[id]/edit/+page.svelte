@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
 	import { goto } from '$app/navigation';
 	import { ArrowLeft, Archive, Check, Info, Plus, Save, Trash2 } from '@lucide/svelte';
@@ -10,10 +9,15 @@
 	import { Label } from '#lib/components/ui/label';
 	import { Badge } from '#lib/components/ui/badge';
 	import * as Card from '#lib/components/ui/card';
-	import { findProduct, rupiah } from '#lib/inventory/mock-data';
+	import type { PageProps } from './$types';
+	import { rupiah } from '#lib/inventory/format';
 
-	const productId = page.params.id ?? '';
-	const original = findProduct(productId);
+	let { data }: PageProps = $props();
+	function initialProduct() {
+		return data.product;
+	}
+	const productId = initialProduct().id;
+	const original = initialProduct();
 	let name = $state(original?.name ?? '');
 	let sku = $state(original?.sku ?? '');
 	let category = $state(original?.category ?? '');
@@ -62,10 +66,24 @@
 			error = 'Minimal satu varian dengan harga paket dan biaya tambahan lebih dari nol.';
 			return;
 		}
+		const body = new FormData();
+		body.set(
+			'product',
+			JSON.stringify({
+				name,
+				category,
+				brand,
+				description,
+				variants: variants.map((variant) => ({
+					...variant,
+					lowStockThreshold: variant.lowStockThreshold ?? 2
+				}))
+			})
+		);
+		const response = await fetch('', { method: 'POST', body });
+		if (!response.ok) return toast.error('Perubahan gagal disimpan');
 		submitted = true;
-		toast.success('Perubahan produk disimpan', {
-			description: 'Data edit masih bersifat mock frontend.'
-		});
+		toast.success('Perubahan produk disimpan');
 		await goto(detailRoute());
 	}
 
@@ -104,15 +122,6 @@
 			</div>
 		</section>
 
-		<div
-			class="flex gap-3 rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm text-blue-800 dark:border-blue-900 dark:bg-blue-950 dark:text-blue-200"
-		>
-			<Info class="mt-0.5 size-4 shrink-0" />
-			<p>
-				Mode frontend: perubahan tampil sebagai simulasi dan belum bertahan setelah halaman dimuat
-				ulang.
-			</p>
-		</div>
 		{#if error}<div
 				role="alert"
 				class="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300"

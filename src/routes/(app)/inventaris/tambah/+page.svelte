@@ -24,7 +24,7 @@
 	import { Badge } from '#lib/components/ui/badge';
 	import { Progress } from '#lib/components/ui/progress';
 	import { createCombinations } from '#lib/inventory/variant-combinations';
-	import { rupiah } from '#lib/inventory/mock-data';
+	import { rupiah } from '#lib/inventory/format';
 	import type { InventoryUnit, TrackingMode } from '#lib/inventory/types';
 
 	type AttributeDraft = { name: string; valuesText: string };
@@ -180,10 +180,29 @@
 	}
 
 	async function save() {
+		if (!validateCurrentStep()) return;
+		const body = new FormData();
+		body.set(
+			'product',
+			JSON.stringify({
+				name,
+				sku,
+				category,
+				brand,
+				description,
+				icon: 'box',
+				trackingMode,
+				variants: activeVariants.map((variant) => ({
+					...variant,
+					lowStockThreshold: variant.minimumStock
+				})),
+				units
+			})
+		);
+		const response = await fetch('', { method: 'POST', body });
+		if (!response.ok) return toast.error('Barang gagal disimpan');
 		submitted = true;
-		toast.success('Barang berhasil disimpan', {
-			description: `${name} ditambahkan ke inventaris mock.`
-		});
+		toast.success('Barang berhasil disimpan');
 		await goto(resolve('/(app)/inventaris'));
 	}
 
