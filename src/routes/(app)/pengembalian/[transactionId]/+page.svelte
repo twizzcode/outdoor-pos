@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { page } from '$app/state';
+	import { invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import {
 		ArrowLeft,
@@ -23,15 +23,17 @@
 	import * as Card from '#lib/components/ui/card';
 	import * as Dialog from '#lib/components/ui/dialog';
 	import ReturnStatusBadge from '#lib/components/return-status-badge.svelte';
-	import { rupiah } from '#lib/inventory/mock-data';
+	import { rupiah } from '#lib/inventory/format';
 	import { lateDays, lateFee, returnFinancials } from '#lib/returns/calculation';
-	import { findReturnSummary } from '#lib/returns/mock-data';
 	import type { ReturnCondition, ReturnInspection } from '#lib/returns/types';
-	import { findTransaction } from '#lib/transactions/mock-data';
+	import type { PageProps } from './$types';
 
-	const transactionId = page.params.transactionId ?? '';
-	const transaction = findTransaction(transactionId);
-	const summary = findReturnSummary(transactionId);
+	let { data }: PageProps = $props();
+	function initialRecord() {
+		return data.record;
+	}
+	const transaction = initialRecord().transaction;
+	const summary = initialRecord();
 	const conditions: ReturnCondition[] = [
 		'Baik',
 		'Perlu dibersihkan',
@@ -39,51 +41,53 @@
 		'Rusak berat',
 		'Hilang'
 	];
-	let actualReturnDate = $state(summary?.actualReturnDate ?? '2026-11-21');
-	let manualFee = $state(0);
-	let manualFeeReason = $state('');
+	let actualReturnDate = $state(summary.actualReturnDate ?? new Date().toISOString().slice(0, 10));
+	let manualFee = $state(summary.manualFee);
+	let manualFeeReason = $state(summary.manualFeeReason);
 	let paymentMethod = $state('Tunai');
-	let finalNotes = $state('');
+	let finalNotes = $state(summary.notes);
 	let confirmationOpen = $state(false);
-	let completed = $state(summary?.status === 'Selesai');
+	let completed = $state(summary.status === 'Selesai');
 	let submitted = $state(false);
 
-	let inspections = $state<ReturnInspection[]>(
-		transaction?.items.flatMap((item) => {
-			if (item.unitCodes.length) {
-				return item.unitCodes.map((unitCode, index) => ({
-					id: `${item.id}-${index}`,
-					rentalItemId: item.id,
-					productName: item.productName,
-					variantName: item.variantName,
-					unitCode,
-					expectedQuantity: 1,
-					returnedQuantity: 1,
-					lostQuantity: 0,
-					condition: 'Baik' as const,
-					damageFee: 0,
-					lostFee: 0,
-					notes: '',
-					inspected: completed
-				}));
-			}
-			return [
-				{
-					id: item.id,
-					rentalItemId: item.id,
-					productName: item.productName,
-					variantName: item.variantName,
-					expectedQuantity: item.quantity,
-					returnedQuantity: item.quantity,
-					lostQuantity: 0,
-					condition: 'Baik' as const,
-					damageFee: 0,
-					lostFee: 0,
-					notes: '',
-					inspected: completed
-				}
-			];
-		}) ?? []
+	let inspections = $state<(ReturnInspection & { unitId?: string })[]>(
+		summary.inspections.length
+			? structuredClone(summary.inspections)
+			: transaction.items.flatMap((item) => {
+					if (item.unitCodes.length) {
+						return item.unitCodes.map((unitCode, index) => ({
+							id: `${item.id}-${index}`,
+							rentalItemId: item.id,
+							productName: item.productName,
+							variantName: item.variantName,
+							unitCode,
+							expectedQuantity: 1,
+							returnedQuantity: 1,
+							lostQuantity: 0,
+							condition: 'Baik' as const,
+							damageFee: 0,
+							lostFee: 0,
+							notes: '',
+							inspected: completed
+						}));
+					}
+					return [
+						{
+							id: item.id,
+							rentalItemId: item.id,
+							productName: item.productName,
+							variantName: item.variantName,
+							expectedQuantity: item.quantity,
+							returnedQuantity: item.quantity,
+							lostQuantity: 0,
+							condition: 'Baik' as const,
+							damageFee: 0,
+							lostFee: 0,
+							notes: '',
+							inspected: completed
+						}
+					];
+				})
 	);
 
 	const daysLate = $derived(transaction ? lateDays(transaction.returnDate, actualReturnDate) : 0);
@@ -124,7 +128,7 @@
 			inspection.damageFee = 0;
 	}
 
-	function markInspected(inspection: ReturnInspection) {
+	async function markInspected(inspection: ReturnInspection & { unitId?: string }) {
 		if (inspection.returnedQuantity + inspection.lostQuantity !== inspection.expectedQuantity) {
 			toast.error('Jumlah kembali dan hilang harus sesuai jumlah disewa');
 			return;
@@ -134,6 +138,32 @@
 			return;
 		}
 		inspection.inspected = true;
+		const body = new FormData();
+		body.set(
+			'rows',
+			JSON.stringify([
+				{
+					id:
+						inspection.id.startsWith('cart-') || inspection.id === inspection.rentalItemId
+							? undefined
+							: inspection.id,
+					rentalItemId: inspection.rentalItemId,
+					unitId: inspection.unitId,
+					condition: inspection.condition,
+					quantity: inspection.expectedQuantity,
+					damageFee: Number(inspection.damageFee),
+					lostFee: Number(inspection.lostFee),
+					notes: inspection.notes,
+					inspected: true
+				}
+			])
+		);
+		const response = await fetch('?/inspect', { method: 'POST', body });
+		if (!response.ok) {
+			inspection.inspected = false;
+			toast.error('Pemeriksaan gagal disimpan');
+			return;
+		}
 		toast.success('Pemeriksaan barang disimpan', {
 			description: inspection.unitCode ?? inspection.productName
 		});
@@ -147,13 +177,24 @@
 		confirmationOpen = true;
 	}
 
-	function finishReturn() {
+	async function finishReturn() {
+		const body = new FormData();
+		body.set('actualReturnDate', actualReturnDate);
+		body.set('manualFee', String(Number(manualFee) || 0));
+		body.set('manualFeeReason', manualFeeReason);
+		body.set('notes', finalNotes);
+		const response = await fetch('?/finalize', { method: 'POST', body });
+		if (!response.ok) {
+			toast.error('Pengembalian gagal diselesaikan');
+			return;
+		}
 		confirmationOpen = false;
 		completed = true;
 		submitted = true;
 		toast.success('Pengembalian berhasil diselesaikan', {
-			description: `RTN-${transaction?.code.replace('RNT-', '')}`
+			description: `RTN-${transaction.code.replace('RNT-', '')}`
 		});
+		await invalidateAll();
 	}
 
 	function printReceipt() {
