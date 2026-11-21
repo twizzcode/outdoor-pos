@@ -20,8 +20,8 @@
 	import { Badge } from '#lib/components/ui/badge';
 	import * as Card from '#lib/components/ui/card';
 	import * as Dialog from '#lib/components/ui/dialog';
-	import { inventoryProducts, productUnits, rupiah } from '#lib/inventory/mock-data';
-	import { rentalCustomers } from '#lib/transactions/mock-data';
+	import { rupiah } from '#lib/inventory/format';
+	import type { PageProps } from './$types';
 	import {
 		extraRentalDays,
 		rentalDays,
@@ -29,6 +29,9 @@
 		rentalTotal
 	} from '#lib/transactions/calculation';
 	import type { RentalItem } from '#lib/transactions/types';
+	let { data }: PageProps = $props();
+	const inventoryProducts = $derived(data.products);
+	const rentalCustomers = $derived(data.customers);
 
 	const today = new Date().toISOString().slice(0, 10);
 	const defaultReturn = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
@@ -46,10 +49,10 @@
 	let reviewOpen = $state(false);
 	let submitted = $state(false);
 
-	const categories = [
+	const categories = $derived([
 		'Semua kategori',
 		...new Set(inventoryProducts.map((product) => product.category))
-	];
+	]);
 	const customer = $derived(rentalCustomers.find((item) => item.id === customerId));
 	const filteredProducts = $derived(
 		inventoryProducts.filter(
@@ -76,11 +79,6 @@
 			if (existing.quantity < variant.available) existing.quantity++;
 			return;
 		}
-		const unitCode =
-			product.trackingMode === 'unit'
-				? productUnits.find((unit) => unit.variantId === variantId && unit.status === 'Tersedia')
-						?.code
-				: undefined;
 		cart.push({
 			id: `cart-${variantId}`,
 			productId,
@@ -90,7 +88,7 @@
 			quantity: 1,
 			packagePrice: variant.packagePrice,
 			extraDailyPrice: variant.extraDailyPrice,
-			unitCodes: unitCode ? [unitCode] : []
+			unitCodes: []
 		});
 	}
 
@@ -110,12 +108,33 @@
 	}
 
 	async function submit() {
+		const body = new FormData();
+		body.set(
+			'transaction',
+			JSON.stringify({
+				customerId,
+				startDate,
+				returnDate,
+				discount: Number(discount || 0),
+				deposit: Number(deposit || 0),
+				paymentMethod,
+				notes,
+				items: cart.map(({ variantId, quantity }) => ({ variantId, quantity }))
+			})
+		);
+		body.set('paid', String(Number(paid || 0)));
+		const response = await fetch('', { method: 'POST', body });
+		const result = await response.json();
+		if (!response.ok || !result.data?.id) {
+			toast.error('Transaksi gagal dibuat');
+			return;
+		}
 		submitted = true;
 		reviewOpen = false;
 		toast.success('Transaksi berhasil dibuat', {
-			description: 'RNT-MOCK-006 · Data frontend sementara.'
+			description: 'Harga dan stok diverifikasi server.'
 		});
-		await goto(resolve('/(app)/transaksi/[id]', { id: 'tr1' }));
+		await goto(resolve('/(app)/transaksi/[id]', { id: result.data.id }));
 	}
 
 	function beforeUnload(event: BeforeUnloadEvent) {

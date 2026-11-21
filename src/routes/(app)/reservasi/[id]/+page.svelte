@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { invalidateAll } from '$app/navigation';
+	import { goto, invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import {
 		ArrowLeft,
@@ -64,7 +64,14 @@
 
 	async function convertReservation() {
 		convertOpen = false;
-		toast.info('Konversi transaksi tersedia setelah alokasi unit pada langkah transaksi.');
+		const response = await fetch('?/convert', { method: 'POST' });
+		const result = await response.json();
+		if (!response.ok || !result.data?.id) {
+			toast.error('Reservasi gagal dikonversi');
+			return;
+		}
+		toast.success('Reservasi dikonversi menjadi transaksi');
+		await goto(resolve('/(app)/transaksi/[id]', { id: result.data.id }));
 	}
 
 	function formatDate(value: string) {

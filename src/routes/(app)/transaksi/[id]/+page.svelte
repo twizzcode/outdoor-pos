@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { page } from '$app/state';
+	import { invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import {
 		ArrowLeft,
@@ -18,67 +18,105 @@
 	import * as Card from '#lib/components/ui/card';
 	import * as Table from '#lib/components/ui/table';
 	import TransactionStatusBadge from '#lib/components/transaction-status-badge.svelte';
-	import { rupiah } from '#lib/inventory/mock-data';
-	import { findTransaction } from '#lib/transactions/mock-data';
+	import { rupiah } from '#lib/inventory/format';
 	import {
 		extraRentalDays,
 		rentalDays,
 		rentalSubtotal,
 		rentalTotal
 	} from '#lib/transactions/calculation';
+	import type { PageProps } from './$types';
 
-	const transaction = findTransaction(page.params.id ?? '');
-	const duration = transaction ? rentalDays(transaction.startDate, transaction.returnDate) : 0;
-	const extraDays = transaction
-		? extraRentalDays(transaction.startDate, transaction.returnDate)
-		: 0;
-	const subtotal = transaction
-		? rentalSubtotal(transaction.items, transaction.startDate, transaction.returnDate)
-		: 0;
-	const total = transaction
-		? rentalTotal(
-				transaction.items,
-				transaction.startDate,
-				transaction.returnDate,
-				transaction.discount,
-				transaction.deposit
-			)
-		: 0;
-	const remaining = transaction ? Math.max(0, total - transaction.paid) : 0;
+	let { data }: PageProps = $props();
+	const transaction = $derived(data.transaction);
+	const duration = $derived(rentalDays(transaction.startDate, transaction.returnDate));
+	const extraDays = $derived(extraRentalDays(transaction.startDate, transaction.returnDate));
+	const subtotal = $derived(
+		rentalSubtotal(transaction.items, transaction.startDate, transaction.returnDate)
+	);
+	const total = $derived(
+		rentalTotal(
+			transaction.items,
+			transaction.startDate,
+			transaction.returnDate,
+			transaction.discount,
+			transaction.deposit
+		)
+	);
+	const rentalAmount = $derived(total - transaction.deposit);
+	const remaining = $derived(Math.max(0, rentalAmount - transaction.paid));
+	let paymentAmount = $state(0);
+	let assignments = $state<Record<string, string[]>>({});
 
-	const timeline = transaction
-		? [
-				{ label: 'Transaksi dibuat', detail: transaction.createdAt, done: true },
-				{
-					label: 'Pembayaran dicatat',
-					detail: `${transaction.paymentStatus} · ${transaction.paymentMethod}`,
-					done: transaction.paid > 0
-				},
-				{
-					label: 'Barang disiapkan',
-					detail:
-						transaction.status === 'Reservasi'
-							? 'Menunggu diproses'
-							: 'Inventaris sudah dialokasikan',
-					done: !['Draft', 'Reservasi'].includes(transaction.status)
-				},
-				{
-					label: 'Barang diserahkan',
-					detail: ['Sedang disewa', 'Terlambat', 'Selesai'].includes(transaction.status)
-						? transaction.startDate
-						: 'Belum diserahkan',
-					done: ['Sedang disewa', 'Terlambat', 'Selesai'].includes(transaction.status)
-				},
-				{
-					label: 'Pengembalian',
-					detail:
-						transaction.status === 'Selesai'
-							? transaction.returnDate
-							: `Rencana ${transaction.returnDate}`,
-					done: transaction.status === 'Selesai'
-				}
-			]
-		: [];
+	const timeline = $derived([
+		{ label: 'Transaksi dibuat', detail: transaction.createdAt, done: true },
+		{
+			label: 'Pembayaran dicatat',
+			detail: `${transaction.paymentStatus} · ${transaction.paymentMethod}`,
+			done: transaction.paid > 0
+		},
+		{
+			label: 'Barang disiapkan',
+			detail:
+				transaction.status === 'Reservasi' ? 'Menunggu diproses' : 'Inventaris sudah dialokasikan',
+			done: !['Draft', 'Reservasi'].includes(transaction.status)
+		},
+		{
+			label: 'Barang diserahkan',
+			detail: ['Sedang disewa', 'Terlambat', 'Selesai'].includes(transaction.status)
+				? transaction.startDate
+				: 'Belum diserahkan',
+			done: ['Sedang disewa', 'Terlambat', 'Selesai'].includes(transaction.status)
+		},
+		{
+			label: 'Pengembalian',
+			detail:
+				transaction.status === 'Selesai'
+					? transaction.returnDate
+					: `Rencana ${transaction.returnDate}`,
+			done: transaction.status === 'Selesai'
+		}
+	]);
+
+	async function post(action: string, values: Record<string, string>) {
+		const body = new FormData();
+		for (const [key, value] of Object.entries(values)) body.set(key, value);
+		const response = await fetch(`?/${action}`, { method: 'POST', body });
+		if (!response.ok) {
+			toast.error('Perubahan gagal disimpan');
+			return false;
+		}
+		await invalidateAll();
+		return true;
+	}
+
+	async function changeStatus() {
+		const target =
+			transaction.status === 'Reservasi'
+				? 'Siap diambil'
+				: transaction.status === 'Siap diambil'
+					? 'Sedang disewa'
+					: ['Sedang disewa', 'Terlambat'].includes(transaction.status)
+						? 'Selesai'
+						: '';
+		if (target && (await post('status', { status: target })))
+			toast.success(`Status diubah menjadi ${target}`);
+	}
+
+	async function pay() {
+		if (await post('payment', { amount: String(paymentAmount), method: 'Tunai', kind: 'rental' })) {
+			toast.success('Pembayaran dicatat');
+			paymentAmount = 0;
+		}
+	}
+
+	async function saveUnits() {
+		const selected = transaction.items
+			.filter((item) => data.units.some((unit) => unit.variantId === item.variantId))
+			.map((item) => ({ variantId: item.variantId, unitIds: assignments[item.variantId] ?? [] }));
+		if (await post('units', { assignments: JSON.stringify(selected) }))
+			toast.success('Unit fisik dialokasikan');
+	}
 
 	function printReceipt() {
 		toast.success('Nota siap dicetak', {
@@ -118,7 +156,10 @@
 			<div class="flex flex-wrap gap-2 print:hidden">
 				<Button
 					variant="outline"
-					onclick={() => toast.info('Status transaksi diperbarui secara mock')}
+					disabled={!['Reservasi', 'Siap diambil', 'Sedang disewa', 'Terlambat'].includes(
+						transaction.status
+					)}
+					onclick={changeStatus}
 				>
 					<PackageCheck />Ubah status
 				</Button><Button onclick={printReceipt}><Printer />Cetak nota</Button>
@@ -183,6 +224,34 @@
 					</Card.Content>
 				</Card.Root>
 
+				{#if transaction.status === 'Siap diambil' && data.units.length}<Card.Root>
+						<Card.Header>
+							<Card.Title>Alokasi unit fisik</Card.Title><Card.Description>
+								Pilih unit sesuai jumlah barang.
+							</Card.Description>
+						</Card.Header><Card.Content class="space-y-3">
+							{#each transaction.items.filter( (item) => data.units.some((unit) => unit.variantId === item.variantId) ) as item (item.id)}<div>
+									<label class="mb-2 block text-sm font-medium" for={`units-${item.id}`}>
+										{item.productName} · pilih {item.quantity}
+									</label>
+									<select
+										id={`units-${item.id}`}
+										multiple
+										bind:value={assignments[item.variantId]}
+										class="min-h-24 w-full rounded-xl border bg-background p-2 text-sm"
+									>
+										{#each data.units.filter((unit) => unit.variantId === item.variantId) as unit (unit.id)}<option
+												value={unit.id}
+											>
+												{unit.code} · {unit.location}
+											</option>{/each}
+									</select>
+								</div>{/each}
+						</Card.Content><Card.Footer>
+							<Button class="w-full" onclick={saveUnits}>Simpan alokasi unit</Button>
+						</Card.Footer>
+					</Card.Root>{/if}
+
 				<Card.Root>
 					<Card.Header><Card.Title>Catatan transaksi</Card.Title></Card.Header><Card.Content>
 						<p class="text-sm leading-relaxed text-muted-foreground">
@@ -221,14 +290,20 @@
 						<div class="flex justify-between pt-1 text-muted-foreground">
 							<span>Metode</span><span>{transaction.paymentMethod}</span>
 						</div>
-					</Card.Content><Card.Footer class="border-t">
+					</Card.Content><Card.Footer class="grid gap-2 border-t">
+						{#if remaining}<input
+								class="h-9 w-full rounded-xl border bg-background px-3 text-sm"
+								type="number"
+								min="1"
+								max={remaining}
+								bind:value={paymentAmount}
+								placeholder="Jumlah pembayaran"
+							/>{/if}
 						<Button
 							class="w-full print:hidden"
 							variant={remaining ? 'default' : 'outline'}
-							onclick={() =>
-								toast.success(
-									remaining ? 'Pembayaran mock berhasil dicatat' : 'Transaksi sudah lunas'
-								)}
+							disabled={!remaining || paymentAmount < 1}
+							onclick={pay}
 						>
 							<Check />{remaining ? 'Catat pembayaran' : 'Sudah lunas'}
 						</Button>
@@ -270,7 +345,7 @@
 	<div class="flex min-h-[60vh] flex-col items-center justify-center text-center">
 		<FileText class="mb-4 size-10 text-muted-foreground" />
 		<h1 class="text-xl font-semibold">Transaksi tidak ditemukan</h1>
-		<p class="mt-1 text-sm text-muted-foreground">Kode transaksi tidak tersedia dalam data mock.</p>
+		<p class="mt-1 text-sm text-muted-foreground">Kode transaksi tidak tersedia.</p>
 		<Button href={resolve('/(app)/transaksi')} class="mt-5">
 			<ArrowLeft />Kembali ke transaksi
 		</Button>
