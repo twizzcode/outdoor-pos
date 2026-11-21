@@ -15,36 +15,52 @@
 	import { Progress } from '#lib/components/ui/progress';
 	import { Badge } from '#lib/components/ui/badge';
 	import StatusBadge from '#lib/components/status-badge.svelte';
-	import { inventoryProducts } from '#lib/inventory/mock-data';
+	import type { PageProps } from './$types';
 
-	const stats = [
-		{ label: 'Total produk', value: '48', detail: '126 unit terdaftar', icon: Box },
-		{ label: 'Unit tersedia', value: '87', detail: '69% dari total unit', icon: PackageCheck },
-		{ label: 'Sedang disewa', value: '31', detail: '18 transaksi aktif', icon: ShoppingBag },
-		{ label: 'Perlu perawatan', value: '8', detail: '3 perlu tindakan cepat', icon: Wrench }
-	];
-
-	const distribution = [
-		{ label: 'Tersedia', value: 87, percentage: 69 },
-		{ label: 'Disewa', value: 31, percentage: 25 },
-		{ label: 'Dipesan', value: 5, percentage: 4 },
-		{ label: 'Perawatan', value: 3, percentage: 2 }
-	];
-
-	const activities = [
-		{ title: 'Stok Tenda Dome diperbarui', detail: 'Admin menambah 2 unit', time: '12 menit lalu' },
+	let { data }: PageProps = $props();
+	const dashboard = $derived(data.dashboard);
+	const stats = $derived([
 		{
-			title: 'Unit CAR-CS60-B-02 masuk perawatan',
-			detail: 'Resleting utama perlu diperiksa',
-			time: '1 jam lalu'
+			label: 'Total produk',
+			value: dashboard.summary.products,
+			detail: `${dashboard.summary.total} unit terdaftar`,
+			icon: Box
 		},
 		{
-			title: 'Varian Sepatu Hiking ditambahkan',
-			detail: 'Ukuran 41 / Cokelat',
-			time: '3 jam lalu'
+			label: 'Unit tersedia',
+			value: dashboard.summary.available,
+			detail: `${dashboard.summary.total ? Math.round((dashboard.summary.available / dashboard.summary.total) * 100) : 0}% dari total unit`,
+			icon: PackageCheck
 		},
-		{ title: 'Headlamp mencapai batas stok', detail: 'Tersisa 2 unit tersedia', time: 'Kemarin' }
-	];
+		{
+			label: 'Sedang disewa',
+			value: dashboard.summary.rented,
+			detail: 'Unit pada transaksi aktif',
+			icon: ShoppingBag
+		},
+		{
+			label: 'Perlu perawatan',
+			value: dashboard.summary.maintenance,
+			detail: 'Unit atau barang perlu tindakan',
+			icon: Wrench
+		}
+	]);
+
+	const distribution = $derived(
+		[
+			{ label: 'Tersedia', value: dashboard.summary.available },
+			{ label: 'Disewa', value: dashboard.summary.rented },
+			{ label: 'Dipesan', value: dashboard.summary.reserved },
+			{ label: 'Perawatan', value: dashboard.summary.maintenance }
+		].map((item) => ({
+			...item,
+			percentage: dashboard.summary.total
+				? Math.round((item.value / dashboard.summary.total) * 100)
+				: 0
+		}))
+	);
+
+	const activities = $derived(dashboard.activities);
 
 	const today = new Intl.DateTimeFormat('id-ID', {
 		weekday: 'long',
@@ -92,7 +108,9 @@
 		<Card.Root>
 			<Card.Header>
 				<Card.Title>Kondisi inventaris</Card.Title>
-				<Card.Description>Distribusi 126 unit yang tercatat saat ini.</Card.Description>
+				<Card.Description>
+					Distribusi {dashboard.summary.total} unit yang tercatat saat ini.
+				</Card.Description>
 			</Card.Header>
 			<Card.Content class="space-y-5">
 				{#each distribution as item (item.label)}
@@ -141,9 +159,7 @@
 				<Button href="/inventaris" variant="ghost" size="sm">Lihat semua <ArrowRight /></Button>
 			</Card.Header>
 			<Card.Content class="space-y-3">
-				{#each inventoryProducts
-					.filter((product) => product.status !== 'Tersedia')
-					.slice(0, 3) as product (product.id)}
+				{#each dashboard.attention as product (product.id)}
 					<div class="flex flex-col gap-3 rounded-xl border p-3 sm:flex-row sm:items-center">
 						<span class="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted">
 							<TriangleAlert class="size-5" />
@@ -151,10 +167,7 @@
 						<div class="min-w-0 flex-1">
 							<p class="truncate text-sm font-medium">{product.name}</p>
 							<p class="text-xs text-muted-foreground">
-								{product.variants.reduce((sum, item) => sum + item.available, 0)} tersedia dari {product.variants.reduce(
-									(sum, item) => sum + item.stock,
-									0
-								)} unit
+								{product.available} tersedia dari {product.stock} unit
 							</p>
 						</div>
 						<StatusBadge status={product.status} />

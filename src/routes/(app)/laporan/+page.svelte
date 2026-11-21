@@ -9,21 +9,22 @@
 		TrendingUp,
 		Wrench
 	} from '@lucide/svelte';
-	import { toast } from 'svelte-sonner';
+	import { goto } from '$app/navigation';
 	import { BarChart } from 'layerchart';
 	import { Button } from '#lib/components/ui/button';
 	import * as Card from '#lib/components/ui/card';
 	import * as Table from '#lib/components/ui/table';
 	import * as Chart from '#lib/components/ui/chart';
-	import { rupiah } from '#lib/inventory/mock-data';
+	import { rupiah } from '#lib/inventory/format';
 	import { reportSummary } from '#lib/reports/calculation';
-	import { reportData } from '#lib/reports/mock-data';
 	import type { ReportPeriod } from '#lib/reports/types';
+	import type { PageProps } from './$types';
 
-	let period = $state<ReportPeriod>('30 hari');
+	let { data: pageData }: PageProps = $props();
+	const period = $derived(pageData.period);
 	let detail = $state('Produk');
 	const periods: ReportPeriod[] = ['7 hari', '30 hari', '6 bulan'];
-	const data = $derived(reportData[period]);
+	const data = $derived(pageData.report);
 	const summary = $derived(reportSummary(data));
 	const maxStatus = $derived(Math.max(...data.status.map((item) => item.count), 1));
 	const revenueConfig = {
@@ -34,10 +35,8 @@
 		cost: { label: 'Biaya perawatan', color: 'var(--chart-3)' }
 	} satisfies Chart.ChartConfig;
 
-	function exportReport() {
-		toast.success('Export laporan disiapkan', {
-			description: 'Mode frontend belum menghasilkan file CSV.'
-		});
+	function selectPeriod(value: ReportPeriod) {
+		goto(`?period=${encodeURIComponent(value)}`);
 	}
 </script>
 
@@ -58,12 +57,14 @@
 						class="h-8 rounded-full px-3 text-sm font-medium transition-colors {period === item
 							? 'bg-background shadow-sm'
 							: 'text-muted-foreground hover:text-foreground'}"
-						onclick={() => (period = item)}
+						onclick={() => selectPeriod(item)}
 					>
 						{item}
 					</button>{/each}
 			</div>
-			<Button variant="outline" onclick={exportReport}><Download />Export</Button>
+			<Button variant="outline" href={`/laporan/export?period=${encodeURIComponent(period)}`}>
+				<Download />Export
+			</Button>
 		</div>
 	</section>
 
@@ -309,7 +310,7 @@
 				</div>{/if}
 		</Card.Content><Card.Footer class="justify-between border-t text-sm text-muted-foreground">
 			<span><CalendarDays class="mr-1 inline size-4" />Periode {period}</span><span>
-				Data mock frontend
+				Data tersimpan
 			</span>
 		</Card.Footer>
 	</Card.Root>
