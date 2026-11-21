@@ -5,10 +5,26 @@
 	import { toast } from 'svelte-sonner';
 	import ReservationForm from '#lib/components/reservation-form.svelte';
 	import type { Reservation } from '#lib/reservations/types';
+	import type { PageProps } from './$types';
+
+	let { data }: PageProps = $props();
 
 	async function save(reservation: Reservation) {
+		const body = new FormData();
+		body.set(
+			'reservation',
+			JSON.stringify({
+				...reservation,
+				items: reservation.items.map(({ variantId, quantity }) => ({ variantId, quantity }))
+			})
+		);
+		const response = await fetch('', { method: 'POST', body });
+		if (!response.ok) {
+			toast.error('Reservasi gagal dibuat');
+			return;
+		}
 		toast.success('Reservasi berhasil dibuat', {
-			description: `${reservation.code} · Data frontend sementara.`
+			description: reservation.customerName
 		});
 		await goto(resolve('/(app)/reservasi'));
 	}
@@ -30,5 +46,12 @@
 			</p>
 		</div>
 	</section>
-	<ReservationForm cancelHref={resolve('/(app)/reservasi')} onSave={save} />
+	<ReservationForm
+		customers={data.customers}
+		inventoryProducts={data.products}
+		reservations={data.reservations}
+		transactions={data.transactions}
+		cancelHref={resolve('/(app)/reservasi')}
+		onSave={save}
+	/>
 </div>

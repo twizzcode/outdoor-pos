@@ -1,6 +1,12 @@
-import { inventoryProducts } from '#lib/inventory/mock-data';
-import { rentalTransactions } from '#lib/transactions/mock-data';
+import type { InventoryProduct } from '#lib/inventory/types';
 import type { Reservation } from './types';
+
+export type AvailabilityTransaction = {
+	startDate: string;
+	returnDate: string;
+	status: string;
+	items: { variantId: string; quantity: number }[];
+};
 
 const activeReservationStatuses = new Set(['Draft', 'Dikonfirmasi', 'Siap diambil']);
 const activeTransactionStatuses = new Set([
@@ -19,6 +25,7 @@ export function reservedQuantity(
 	startDate: string,
 	returnDate: string,
 	reservations: Reservation[],
+	transactions: AvailabilityTransaction[],
 	excludeReservationId?: string
 ) {
 	const fromReservations = reservations
@@ -32,7 +39,7 @@ export function reservedQuantity(
 		.filter((item) => item.variantId === variantId)
 		.reduce((total, item) => total + item.quantity, 0);
 
-	const fromTransactions = rentalTransactions
+	const fromTransactions = transactions
 		.filter(
 			(item) =>
 				activeTransactionStatuses.has(item.status) &&
@@ -50,15 +57,25 @@ export function availableQuantity(
 	startDate: string,
 	returnDate: string,
 	reservations: Reservation[],
+	transactions: AvailabilityTransaction[],
+	products: InventoryProduct[],
 	excludeReservationId?: string
 ) {
-	const stock = inventoryProducts
+	const stock = products
 		.flatMap((product) => product.variants)
 		.find((variant) => variant.id === variantId)?.stock;
 	if (stock === undefined || !startDate || !returnDate || startDate > returnDate) return 0;
 	return Math.max(
 		0,
-		stock - reservedQuantity(variantId, startDate, returnDate, reservations, excludeReservationId)
+		stock -
+			reservedQuantity(
+				variantId,
+				startDate,
+				returnDate,
+				reservations,
+				transactions,
+				excludeReservationId
+			)
 	);
 }
 
