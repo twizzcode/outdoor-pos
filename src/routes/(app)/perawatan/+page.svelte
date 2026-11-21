@@ -7,9 +7,11 @@
 	import * as Card from '#lib/components/ui/card';
 	import * as Table from '#lib/components/ui/table';
 	import MaintenanceStatusBadge from '#lib/components/maintenance-status-badge.svelte';
-	import { rupiah } from '#lib/inventory/mock-data';
+	import { rupiah } from '#lib/inventory/format';
 	import { maintenanceCosts } from '#lib/maintenance/calculation';
-	import { maintenanceRecords } from '#lib/maintenance/mock-data';
+	import type { PageProps } from './$types';
+	let { data }: PageProps = $props();
+	const maintenanceRecords = $derived(data.records);
 
 	let search = $state('');
 	let status = $state('Semua status');
@@ -33,7 +35,7 @@
 				(damage === 'Semua tingkat' || record.damageLevel === damage)
 		)
 	);
-	const costs = maintenanceCosts(maintenanceRecords);
+	const costs = $derived(maintenanceCosts(maintenanceRecords));
 
 	function detailRoute(id: string) {
 		return resolve('/(app)/perawatan/[id]', { id });
