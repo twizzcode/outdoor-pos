@@ -1,21 +1,31 @@
 <script lang="ts">
-	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
 	import { goto } from '$app/navigation';
 	import { ArrowLeft, Users } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '#lib/components/ui/button';
 	import CustomerForm from '#lib/components/customer-form.svelte';
-	import { findCustomer } from '#lib/customers/mock-data';
+	import type { PageProps } from './$types';
 	import type { Customer } from '#lib/customers/types';
 
-	const customerId = page.params.id ?? '';
-	const customer = findCustomer(customerId);
+	let { data }: PageProps = $props();
+	function initialCustomer() {
+		return data.customer;
+	}
+	const customer = initialCustomer();
+	const customerId = customer.id;
 	const detailRoute = resolve('/(app)/pelanggan/[id]', { id: customerId });
 
 	async function save(value: Customer) {
+		const body = new FormData();
+		body.set('customer', JSON.stringify(value));
+		const response = await fetch('', { method: 'POST', body });
+		if (!response.ok) {
+			toast.error('Perubahan gagal disimpan');
+			return;
+		}
 		toast.success('Perubahan pelanggan disimpan', {
-			description: `${value.code} · Data mock frontend.`
+			description: value.name
 		});
 		await goto(detailRoute);
 	}

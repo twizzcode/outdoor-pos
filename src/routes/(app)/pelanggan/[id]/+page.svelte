@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { page } from '$app/state';
+	import { invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import {
 		ArrowLeft,
@@ -25,31 +25,46 @@
 	import * as Dialog from '#lib/components/ui/dialog';
 	import CustomerStatusBadge from '#lib/components/customer-status-badge.svelte';
 	import TransactionStatusBadge from '#lib/components/transaction-status-badge.svelte';
-	import { customerMetrics } from '#lib/customers/calculation';
-	import { findCustomer } from '#lib/customers/mock-data';
-	import { rupiah } from '#lib/inventory/mock-data';
+	import type { PageProps } from './$types';
+	import { rupiah } from '#lib/inventory/format';
 	import { rentalTotal } from '#lib/transactions/calculation';
-	import { rentalTransactions } from '#lib/transactions/mock-data';
 
-	const customer = findCustomer(page.params.id ?? '');
-	const transactions = customer
-		? rentalTransactions.filter((item) => item.customerId === customer.id)
-		: [];
-	const metrics = customer ? customerMetrics(customer.id, rentalTransactions) : undefined;
-	let status = $state(customer?.status ?? 'Aktif');
-	let notes = $state(customer?.notes ?? '');
+	let { data }: PageProps = $props();
+	function initialCustomer() {
+		return data.customer;
+	}
+	const customer = $derived(data.customer);
+	const transactions = $derived(data.transactions);
+	const metrics = $derived(data.metrics);
+	let status = $state(initialCustomer().status);
+	let notes = $state(initialCustomer().notes);
 	let blockOpen = $state(false);
 
 	function editRoute() {
 		return resolve('/(app)/pelanggan/[id]/edit', { id: customer?.id ?? '' });
 	}
 
-	function toggleBlock() {
-		status = status === 'Aktif' ? 'Diblokir' : 'Aktif';
+	async function toggleBlock() {
+		const nextStatus = status === 'Aktif' ? 'Diblokir' : 'Aktif';
+		const body = new FormData();
+		body.set('status', nextStatus);
+		const response = await fetch('?/status', { method: 'POST', body });
+		if (!response.ok) return toast.error('Status pelanggan gagal diperbarui');
+		status = nextStatus;
 		blockOpen = false;
 		toast.success(status === 'Diblokir' ? 'Pelanggan diblokir' : 'Blokir pelanggan dibuka', {
-			description: 'Perubahan hanya berlaku selama halaman aktif.'
+			description: 'Perubahan tersimpan.'
 		});
+		await invalidateAll();
+	}
+
+	async function saveNotes() {
+		const body = new FormData();
+		body.set('notes', notes);
+		const response = await fetch('?/notes', { method: 'POST', body });
+		if (!response.ok) return toast.error('Catatan gagal disimpan');
+		toast.success('Catatan pelanggan diperbarui');
+		await invalidateAll();
 	}
 </script>
 
@@ -195,13 +210,7 @@
 								Informasi operasional untuk admin.
 							</Card.Description>
 						</div>
-						<Button
-							size="sm"
-							variant="outline"
-							onclick={() => toast.success('Catatan pelanggan diperbarui')}
-						>
-							Simpan
-						</Button>
+						<Button size="sm" variant="outline" onclick={saveNotes}>Simpan</Button>
 					</Card.Header><Card.Content>
 						<Textarea bind:value={notes} rows={4} placeholder="Belum ada catatan pelanggan..." />
 					</Card.Content>
@@ -283,7 +292,7 @@
 	<div class="flex min-h-[60vh] flex-col items-center justify-center text-center">
 		<Users class="mb-4 size-10 text-muted-foreground" />
 		<h1 class="text-xl font-semibold">Pelanggan tidak ditemukan</h1>
-		<p class="mt-1 text-sm text-muted-foreground">ID pelanggan tidak tersedia dalam data mock.</p>
+		<p class="mt-1 text-sm text-muted-foreground">ID pelanggan tidak tersedia.</p>
 		<Button href={resolve('/(app)/pelanggan')} class="mt-5"><ArrowLeft />Kembali ke daftar</Button>
 	</div>
 {/if}

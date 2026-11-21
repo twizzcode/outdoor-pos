@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { ArrowLeft, Check, Info, Save } from '@lucide/svelte';
+	import { ArrowLeft, Check, Save } from '@lucide/svelte';
 	import { untrack } from 'svelte';
 	import { Button } from '#lib/components/ui/button';
 	import { Input } from '#lib/components/ui/input';
@@ -66,15 +66,6 @@
 <svelte:window onbeforeunload={beforeUnload} />
 
 <div class="space-y-6">
-	<div
-		class="flex gap-3 rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm text-blue-800 dark:border-blue-900 dark:bg-blue-950 dark:text-blue-200"
-	>
-		<Info class="mt-0.5 size-4 shrink-0" />
-		<p>
-			Mode frontend: data pelanggan belum disimpan permanen dan kembali ke kondisi awal setelah
-			reload.
-		</p>
-	</div>
 	{#if error}<div
 			role="alert"
 			class="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300"
