@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { page } from '$app/state';
+	import { invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { goto } from '$app/navigation';
 	import {
@@ -30,18 +30,16 @@
 	import * as Dialog from '#lib/components/ui/dialog';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu';
 	import StatusBadge from '#lib/components/status-badge.svelte';
-	import {
-		findProduct,
-		inventoryActivities,
-		rupiah,
-		unitsForProduct
-	} from '#lib/inventory/mock-data';
+	import type { PageProps } from './$types';
+	import { rupiah } from '#lib/inventory/format';
 	import type { ProductUnit } from '#lib/inventory/types';
 
-	const productId = page.params.id ?? '';
-	const product = findProduct(productId);
-	let variants = $state(product ? structuredClone(product.variants) : []);
-	let units = $state<ProductUnit[]>(structuredClone(unitsForProduct(productId)));
+	let { data }: PageProps = $props();
+	const productId = $derived(data.product.id);
+	const product = $derived(data.product);
+	const variants = $derived(product.variants);
+	const units = $derived(product.units);
+	const inventoryActivities = $derived(product.activities);
 	let activeTab = $state<'variants' | 'units' | 'history'>('variants');
 	let unitSearch = $state('');
 	let adjustmentOpen = $state(false);
@@ -49,9 +47,12 @@
 	let unitOpen = $state(false);
 	let selectedUnit = $state<ProductUnit | null>(null);
 	let adjustmentType = $state<'add' | 'remove' | 'correction'>('add');
-	let adjustmentVariant = $state(product?.variants[0]?.id ?? '');
+	let adjustmentVariant = $state('');
 	let adjustmentAmount = $state(1);
 	let adjustmentReason = $state('Pembelian baru');
+	$effect(() => {
+		if (!adjustmentVariant && variants[0]) adjustmentVariant = variants[0].id;
+	});
 
 	const totalStock = $derived(variants.reduce((sum, variant) => sum + variant.stock, 0));
 	const availableStock = $derived(variants.reduce((sum, variant) => sum + variant.available, 0));
@@ -68,24 +69,24 @@
 		return resolve('/(app)/inventaris/[id]/edit', { id: productId });
 	}
 
-	function applyAdjustment() {
+	async function applyAdjustment() {
 		const variant = variants.find((item) => item.id === adjustmentVariant);
 		if (!variant || adjustmentAmount < 1 || !adjustmentReason.trim()) {
 			toast.error('Lengkapi data penyesuaian stok');
 			return;
 		}
-		const delta = adjustmentType === 'remove' ? -adjustmentAmount : adjustmentAmount;
-		if (adjustmentType === 'correction') {
-			variant.stock = adjustmentAmount;
-			variant.available = Math.min(variant.available, adjustmentAmount);
-		} else {
-			variant.stock = Math.max(0, variant.stock + delta);
-			variant.available = Math.max(0, Math.min(variant.stock, variant.available + delta));
-		}
+		const body = new FormData();
+		body.set('variantId', adjustmentVariant);
+		body.set('type', adjustmentType);
+		body.set('amount', String(adjustmentAmount));
+		body.set('reason', adjustmentReason);
+		const response = await fetch('?/adjust', { method: 'POST', body });
+		if (!response.ok) return toast.error('Stok gagal disesuaikan');
 		adjustmentOpen = false;
 		toast.success('Stok berhasil disesuaikan', {
 			description: `${variant.name} · ${adjustmentReason}`
 		});
+		await invalidateAll();
 	}
 
 	function openUnit(unit: ProductUnit) {
@@ -93,16 +94,24 @@
 		unitOpen = true;
 	}
 
-	function saveUnit() {
+	async function saveUnit() {
 		if (!selectedUnit) return;
-		if (selectedUnit.condition !== 'Baik') selectedUnit.status = 'Perawatan';
+		const body = new FormData();
+		body.set('id', selectedUnit.id);
+		body.set('condition', selectedUnit.condition);
+		body.set('location', selectedUnit.location);
+		const response = await fetch('?/unit', { method: 'POST', body });
+		if (!response.ok) return toast.error('Unit gagal diperbarui');
 		unitOpen = false;
 		toast.success('Kondisi unit diperbarui', { description: selectedUnit.code });
+		await invalidateAll();
 	}
 
 	async function archiveProduct() {
 		archiveOpen = false;
-		toast.success('Produk diarsipkan', { description: product?.name });
+		const response = await fetch('?/archive', { method: 'POST' });
+		if (!response.ok) return toast.error('Produk gagal diarsipkan');
+		toast.success('Produk diarsipkan', { description: product.name });
 		await goto(resolve('/(app)/inventaris'));
 	}
 </script>
@@ -147,14 +156,7 @@
 							</Button>
 						{/snippet}
 					</DropdownMenu.Trigger><DropdownMenu.Content align="end">
-						<DropdownMenu.Item
-							onclick={() => toast.info('Duplikasi produk tersedia pada versi backend')}
-						>
-							Duplikasi produk
-						</DropdownMenu.Item><DropdownMenu.Separator /><DropdownMenu.Item
-							variant="destructive"
-							onclick={() => (archiveOpen = true)}
-						>
+						<DropdownMenu.Item variant="destructive" onclick={() => (archiveOpen = true)}>
 							<Trash2 />Arsipkan produk
 						</DropdownMenu.Item>
 					</DropdownMenu.Content>
@@ -297,7 +299,7 @@
 					<Card.Root>
 						<Card.Header>
 							<Card.Title>Riwayat perubahan</Card.Title><Card.Description>
-								Aktivitas mock terakhir untuk produk ini.
+								Aktivitas terakhir untuk produk ini.
 							</Card.Description>
 						</Card.Header><Card.Content>
 							<div
@@ -493,7 +495,7 @@
 				</Dialog.Description>
 			</Dialog.Header>
 			<div class="rounded-xl bg-destructive/10 p-3 text-sm text-destructive">
-				Aksi mock ini hanya mengarahkan kembali ke daftar inventaris.
+				Produk yang diarsipkan tidak dapat dipilih untuk sewa baru.
 			</div>
 			<Dialog.Footer>
 				<Button variant="outline" onclick={() => (archiveOpen = false)}>Batal</Button><Button

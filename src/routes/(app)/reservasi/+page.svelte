@@ -18,11 +18,13 @@
 	import * as Table from '#lib/components/ui/table';
 	import * as Tabs from '#lib/components/ui/tabs';
 	import ReservationStatusBadge from '#lib/components/reservation-status-badge.svelte';
-	import { reservations } from '#lib/reservations/mock-data';
+	import type { PageProps } from './$types';
+	let { data }: PageProps = $props();
+	const reservations = $derived(data.reservations);
 
 	let search = $state('');
 	let status = $state('Semua status');
-	let currentMonth = $state(new Date(2026, 10, 1));
+	let currentMonth = $state(new Date());
 	const statuses = [
 		'Semua status',
 		'Draft',
@@ -95,7 +97,7 @@
 	</section>
 
 	<section class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-		{#each [{ label: 'Perlu konfirmasi', value: reservations.filter((item) => item.status === 'Draft').length, detail: 'Draft aktif', icon: Clock3 }, { label: 'Terkonfirmasi', value: reservations.filter((item) => item.status === 'Dikonfirmasi').length, detail: 'Jadwal mendatang', icon: CalendarDays }, { label: 'Siap diambil', value: reservations.filter((item) => item.status === 'Siap diambil').length, detail: 'Barang sudah disiapkan', icon: PackageCheck }, { label: 'Risiko bentrok', value: 1, detail: 'Periksa stok Headlamp', icon: TriangleAlert }] as stat (stat.label)}
+		{#each [{ label: 'Perlu konfirmasi', value: reservations.filter((item) => item.status === 'Draft').length, detail: 'Draft aktif', icon: Clock3 }, { label: 'Terkonfirmasi', value: reservations.filter((item) => item.status === 'Dikonfirmasi').length, detail: 'Jadwal mendatang', icon: CalendarDays }, { label: 'Siap diambil', value: reservations.filter((item) => item.status === 'Siap diambil').length, detail: 'Barang sudah disiapkan', icon: PackageCheck }, { label: 'Dibatalkan', value: reservations.filter((item) => item.status === 'Dibatalkan').length, detail: 'Jadwal dilepas', icon: TriangleAlert }] as stat (stat.label)}
 			<Card.Root class="py-5">
 				<Card.Content class="flex items-start justify-between px-5">
 					<div>
@@ -138,7 +140,7 @@
 						</Button><Button
 							variant="outline"
 							size="sm"
-							onclick={() => (currentMonth = new Date(2026, 10, 1))}
+							onclick={() => (currentMonth = new Date())}
 						>
 							Hari ini
 						</Button><Button
@@ -170,7 +172,7 @@
 									>
 										{#if cell}<p
 												class="mb-2 text-xs font-medium"
-												class:text-primary={cell.date === '2026-11-19'}
+												class:text-primary={cell.date === new Date().toISOString().slice(0, 10)}
 											>
 												{cell.day}
 											</p>
@@ -275,7 +277,7 @@
 							Reservasi tidak ditemukan.
 						</div>{/if}
 				</Card.Content><Card.Footer class="border-t text-sm text-muted-foreground">
-					{filtered.length} reservasi · Data mock frontend
+					{filtered.length} reservasi
 				</Card.Footer>
 			</Card.Root>
 		</Tabs.Content>

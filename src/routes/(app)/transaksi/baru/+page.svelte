@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { deserialize } from '$app/forms';
 	import { resolve } from '$app/paths';
 	import { goto } from '$app/navigation';
 	import {
@@ -20,8 +21,8 @@
 	import { Badge } from '#lib/components/ui/badge';
 	import * as Card from '#lib/components/ui/card';
 	import * as Dialog from '#lib/components/ui/dialog';
-	import { inventoryProducts, productUnits, rupiah } from '#lib/inventory/mock-data';
-	import { rentalCustomers } from '#lib/transactions/mock-data';
+	import { rupiah } from '#lib/inventory/format';
+	import type { PageProps } from './$types';
 	import {
 		extraRentalDays,
 		rentalDays,
@@ -29,6 +30,9 @@
 		rentalTotal
 	} from '#lib/transactions/calculation';
 	import type { RentalItem } from '#lib/transactions/types';
+	let { data }: PageProps = $props();
+	const inventoryProducts = $derived(data.products);
+	const rentalCustomers = $derived(data.customers);
 
 	const today = new Date().toISOString().slice(0, 10);
 	const defaultReturn = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
@@ -46,10 +50,10 @@
 	let reviewOpen = $state(false);
 	let submitted = $state(false);
 
-	const categories = [
+	const categories = $derived([
 		'Semua kategori',
 		...new Set(inventoryProducts.map((product) => product.category))
-	];
+	]);
 	const customer = $derived(rentalCustomers.find((item) => item.id === customerId));
 	const filteredProducts = $derived(
 		inventoryProducts.filter(
@@ -76,11 +80,6 @@
 			if (existing.quantity < variant.available) existing.quantity++;
 			return;
 		}
-		const unitCode =
-			product.trackingMode === 'unit'
-				? productUnits.find((unit) => unit.variantId === variantId && unit.status === 'Tersedia')
-						?.code
-				: undefined;
 		cart.push({
 			id: `cart-${variantId}`,
 			productId,
@@ -90,7 +89,7 @@
 			quantity: 1,
 			packagePrice: variant.packagePrice,
 			extraDailyPrice: variant.extraDailyPrice,
-			unitCodes: unitCode ? [unitCode] : []
+			unitCodes: []
 		});
 	}
 
@@ -110,12 +109,33 @@
 	}
 
 	async function submit() {
+		const body = new FormData();
+		body.set(
+			'transaction',
+			JSON.stringify({
+				customerId,
+				startDate,
+				returnDate,
+				discount: Number(discount || 0),
+				deposit: Number(deposit || 0),
+				paymentMethod,
+				notes,
+				items: cart.map(({ variantId, quantity }) => ({ variantId, quantity }))
+			})
+		);
+		body.set('paid', String(Number(paid || 0)));
+		const response = await fetch('', { method: 'POST', body });
+		const result = deserialize<{ id: string }, { message: string }>(await response.text());
+		if (result.type !== 'success' || !result.data?.id) {
+			toast.error('Transaksi gagal dibuat');
+			return;
+		}
 		submitted = true;
 		reviewOpen = false;
 		toast.success('Transaksi berhasil dibuat', {
-			description: 'RNT-MOCK-006 · Data frontend sementara.'
+			description: 'Harga dan stok diverifikasi server.'
 		});
-		await goto(resolve('/(app)/transaksi/[id]', { id: 'tr1' }));
+		await goto(resolve('/(app)/transaksi/[id]', { id: result.data.id }));
 	}
 
 	function beforeUnload(event: BeforeUnloadEvent) {
@@ -191,7 +211,7 @@
 			<Card.Root>
 				<Card.Header>
 					<Card.Title>Katalog barang</Card.Title><Card.Description>
-						Harga per paket 3H2M. Ketersediaan memakai data mock saat ini.
+						Harga per paket 3H2M. Stok diperiksa ulang saat transaksi disimpan.
 					</Card.Description>
 					<div class="grid gap-3 pt-3 sm:grid-cols-[1fr_200px]">
 						<label class="relative">
@@ -356,7 +376,7 @@
 		<Dialog.Content class="sm:max-w-lg">
 			<Dialog.Header>
 				<Dialog.Title>Tinjau transaksi</Dialog.Title><Dialog.Description>
-					Periksa ringkasan sebelum membuat transaksi mock.
+					Periksa ringkasan sebelum membuat transaksi.
 				</Dialog.Description>
 			</Dialog.Header>
 			<div class="space-y-4">

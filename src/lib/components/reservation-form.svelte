@@ -6,19 +6,26 @@
 	import { Label } from '#lib/components/ui/label';
 	import { Textarea } from '#lib/components/ui/textarea';
 	import * as Card from '#lib/components/ui/card';
-	import { customers } from '#lib/customers/mock-data';
-	import { inventoryProducts, rupiah } from '#lib/inventory/mock-data';
-	import { availableQuantity } from '#lib/reservations/calculation';
-	import { reservations } from '#lib/reservations/mock-data';
+	import { rupiah } from '#lib/inventory/format';
+	import { availableQuantity, type AvailabilityTransaction } from '#lib/reservations/calculation';
 	import type { Reservation, ReservationStatus } from '#lib/reservations/types';
+	import type { InventoryProduct } from '#lib/inventory/types';
 	import { rentalSubtotal } from '#lib/transactions/calculation';
 
 	let {
 		reservation,
+		customers,
+		inventoryProducts,
+		reservations,
+		transactions,
 		cancelHref,
 		onSave
 	}: {
 		reservation?: Reservation;
+		customers: { id: string; name: string; phone: string; address: string; status: string }[];
+		inventoryProducts: InventoryProduct[];
+		reservations: Reservation[];
+		transactions: AvailabilityTransaction[];
 		cancelHref: string;
 		onSave: (value: Reservation) => void | Promise<void>;
 	} = $props();
@@ -48,10 +55,10 @@
 	let error = $state('');
 	let submitted = $state(false);
 	const statuses: ReservationStatus[] = ['Draft', 'Dikonfirmasi', 'Siap diambil'];
-	const categories = [
+	const categories = $derived([
 		'Semua kategori',
 		...new Set(inventoryProducts.map((product) => product.category))
-	];
+	]);
 	const customer = $derived(customers.find((item) => item.id === form.customerId));
 	const filteredProducts = $derived(
 		inventoryProducts.filter(
@@ -68,6 +75,8 @@
 			form.startDate,
 			form.returnDate,
 			reservations,
+			transactions,
+			inventoryProducts,
 			reservation?.id
 		);
 	}
@@ -126,8 +135,7 @@
 	<div
 		class="rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm text-blue-800 dark:border-blue-900 dark:bg-blue-950 dark:text-blue-200"
 	>
-		Ketersediaan dihitung dari stok, reservasi aktif, dan transaksi yang bentrok tanggal. Data tetap
-		mock selama frontend belum terhubung backend.
+		Ketersediaan dihitung dari stok, reservasi aktif, dan transaksi yang bentrok tanggal.
 	</div>
 	{#if error}<div
 			role="alert"

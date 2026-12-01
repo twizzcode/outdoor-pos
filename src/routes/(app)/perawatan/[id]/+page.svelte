@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { page } from '$app/state';
+	import { invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import {
 		ArrowLeft,
@@ -22,12 +22,16 @@
 	import * as Card from '#lib/components/ui/card';
 	import * as Dialog from '#lib/components/ui/dialog';
 	import MaintenanceStatusBadge from '#lib/components/maintenance-status-badge.svelte';
-	import { rupiah } from '#lib/inventory/mock-data';
-	import { findMaintenanceRecord } from '#lib/maintenance/mock-data';
+	import { rupiah } from '#lib/inventory/format';
 	import type { DamageLevel, MaintenanceStatus } from '#lib/maintenance/types';
+	import type { PageProps } from './$types';
 
-	const original = findMaintenanceRecord(page.params.id ?? '');
-	let record = $state(original ? structuredClone(original) : undefined);
+	let { data }: PageProps = $props();
+	function initialRecord() {
+		return data.record;
+	}
+	const original = initialRecord();
+	let record = $state(structuredClone(original));
 	let releaseOpen = $state(false);
 	let retireOpen = $state(false);
 	let submitted = $state(false);
@@ -64,35 +68,57 @@
 			: []
 	);
 
-	function save() {
+	async function save() {
 		if (!record) return;
 		if (!record.issue.trim() || !record.assignee.trim())
 			return toast.error('Masalah dan penanggung jawab wajib diisi');
 		if (record.estimatedCost < 0 || record.actualCost < 0)
 			return toast.error('Biaya tidak boleh negatif');
-		if (record.status === 'Sedang dikerjakan' && !record.startedAt)
-			record.startedAt = '19 Nov 2026, 09.00';
-		if (record.status === 'Selesai' && !record.completedAt)
-			record.completedAt = '19 Nov 2026, 16.30';
+		const body = new FormData();
+		for (const key of [
+			'issue',
+			'location',
+			'assignee',
+			'estimatedCost',
+			'actualCost',
+			'actions',
+			'notes'
+		] as const)
+			body.set(key, String(record[key]));
+		const response = await fetch('?/update', { method: 'POST', body });
+		if (!response.ok) {
+			toast.error('Data perawatan gagal disimpan');
+			return;
+		}
 		submitted = true;
 		toast.success('Data perawatan diperbarui', {
-			description: 'Perubahan tersimpan selama halaman aktif.'
+			description: 'Perubahan tersimpan.'
 		});
+		await invalidateAll();
 	}
 
-	function startWork() {
-		if (!record) return;
-		record.status = 'Sedang dikerjakan';
-		record.startedAt ??= '19 Nov 2026, 09.00';
+	async function transition(status: MaintenanceStatus) {
+		await save();
+		const body = new FormData();
+		body.set('status', status);
+		const response = await fetch('?/status', { method: 'POST', body });
+		if (!response.ok) {
+			toast.error('Status perawatan gagal diperbarui');
+			return false;
+		}
+		await invalidateAll();
+		return true;
+	}
+
+	async function startWork() {
+		if (!(await transition('Sedang dikerjakan'))) return;
 		toast.success('Pekerjaan perawatan dimulai');
 	}
 
-	function finishWork() {
+	async function finishWork() {
 		if (!record) return;
 		if (!record.actions.trim()) return toast.error('Isi tindakan perawatan sebelum menyelesaikan');
-		record.status = 'Selesai';
-		record.startedAt ??= '19 Nov 2026, 09.00';
-		record.completedAt = '19 Nov 2026, 16.30';
+		if (!(await transition('Selesai'))) return;
 		toast.success('Perawatan ditandai selesai');
 	}
 
@@ -105,10 +131,9 @@
 		});
 	}
 
-	function retireUnit() {
+	async function retireUnit() {
 		if (!record) return;
-		record.status = 'Tidak dapat diperbaiki';
-		record.completedAt ??= '19 Nov 2026, 16.30';
+		if (!(await transition('Tidak dapat diperbaiki'))) return;
 		retireOpen = false;
 		toast.success('Unit ditandai tidak dapat diperbaiki');
 	}
@@ -415,7 +440,7 @@
 	<div class="flex min-h-[60vh] flex-col items-center justify-center text-center">
 		<FileText class="mb-4 size-10 text-muted-foreground" />
 		<h1 class="text-xl font-semibold">Data perawatan tidak ditemukan</h1>
-		<p class="mt-1 text-sm text-muted-foreground">ID pekerjaan tidak tersedia dalam data mock.</p>
+		<p class="mt-1 text-sm text-muted-foreground">Pekerjaan perawatan tidak ditemukan.</p>
 		<Button href={resolve('/(app)/perawatan')} class="mt-5"><ArrowLeft />Kembali ke daftar</Button>
 	</div>
 {/if}

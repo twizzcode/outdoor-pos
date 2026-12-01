@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { page } from '$app/state';
-	import { goto } from '$app/navigation';
+	import { deserialize } from '$app/forms';
+	import { goto, invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import {
 		ArrowLeft,
@@ -21,12 +21,12 @@
 	import * as Dialog from '#lib/components/ui/dialog';
 	import * as Table from '#lib/components/ui/table';
 	import ReservationStatusBadge from '#lib/components/reservation-status-badge.svelte';
-	import { rupiah } from '#lib/inventory/mock-data';
-	import { findReservation } from '#lib/reservations/mock-data';
+	import { rupiah } from '#lib/inventory/format';
 	import { rentalSubtotal } from '#lib/transactions/calculation';
+	import type { PageProps } from './$types';
 
-	const original = findReservation(page.params.id ?? '');
-	let reservation = $state(original ? structuredClone(original) : undefined);
+	let { data }: PageProps = $props();
+	const reservation = $derived(data.reservation);
 	let cancelOpen = $state(false);
 	let convertOpen = $state(false);
 	const subtotal = $derived(
@@ -35,33 +35,44 @@
 			: 0
 	);
 
-	function confirmReservation() {
-		if (!reservation) return;
-		reservation.status = 'Dikonfirmasi';
+	async function changeStatus(status: string) {
+		const body = new FormData();
+		body.set('status', status);
+		const response = await fetch('?/status', { method: 'POST', body });
+		if (!response.ok) {
+			toast.error('Status reservasi gagal diperbarui');
+			return false;
+		}
+		await invalidateAll();
+		return true;
+	}
+
+	async function confirmReservation() {
+		if (!(await changeStatus('Dikonfirmasi'))) return;
 		toast.success('Reservasi dikonfirmasi');
 	}
 
-	function prepareItems() {
-		if (!reservation) return;
-		reservation.status = 'Siap diambil';
+	async function prepareItems() {
+		if (!(await changeStatus('Siap diambil'))) return;
 		toast.success('Barang ditandai siap diambil');
 	}
 
-	function cancelReservation() {
-		if (!reservation) return;
-		reservation.status = 'Dibatalkan';
+	async function cancelReservation() {
+		if (!(await changeStatus('Dibatalkan'))) return;
 		cancelOpen = false;
 		toast.success('Reservasi dibatalkan');
 	}
 
 	async function convertReservation() {
-		if (!reservation) return;
-		reservation.status = 'Dikonversi';
 		convertOpen = false;
-		toast.success('Reservasi dikonversi menjadi transaksi', {
-			description: 'Data pelanggan dan barang siap diteruskan ke transaksi.'
-		});
-		await goto(resolve('/(app)/transaksi/baru'));
+		const response = await fetch('?/convert', { method: 'POST', body: new FormData() });
+		const result = deserialize<{ id: string }, { message: string }>(await response.text());
+		if (result.type !== 'success' || !result.data?.id) {
+			toast.error('Reservasi gagal dikonversi');
+			return;
+		}
+		toast.success('Reservasi dikonversi menjadi transaksi');
+		await goto(resolve('/(app)/transaksi/[id]', { id: result.data.id }));
 	}
 
 	function formatDate(value: string) {
@@ -213,8 +224,7 @@
 		<Dialog.Content>
 			<Dialog.Header>
 				<Dialog.Title>Batalkan reservasi?</Dialog.Title><Dialog.Description>
-					Jadwal dan alokasi stok {reservation.code} akan dilepas. Aksi mock ini hanya berlaku selama
-					halaman aktif.
+					Jadwal dan alokasi stok {reservation.code} akan dilepas.
 				</Dialog.Description>
 			</Dialog.Header><Dialog.Footer>
 				<Button variant="outline" onclick={() => (cancelOpen = false)}>Kembali</Button><Button
@@ -245,7 +255,7 @@
 {:else}
 	<div class="rounded-xl border p-10 text-center">
 		<h1 class="text-lg font-semibold">Reservasi tidak ditemukan</h1>
-		<p class="mt-1 text-sm text-muted-foreground">ID reservasi tidak tersedia pada data mock.</p>
+		<p class="mt-1 text-sm text-muted-foreground">ID reservasi tidak tersedia.</p>
 		<Button href={resolve('/(app)/reservasi')} class="mt-4"><ArrowLeft />Kembali</Button>
 	</div>
 {/if}

@@ -8,8 +8,15 @@
 	import type { Customer } from '#lib/customers/types';
 
 	async function save(customer: Customer) {
+		const body = new FormData();
+		body.set('customer', JSON.stringify(customer));
+		const response = await fetch('', { method: 'POST', body });
+		if (!response.ok) {
+			toast.error('Pelanggan gagal ditambahkan');
+			return;
+		}
 		toast.success('Pelanggan berhasil ditambahkan', {
-			description: `${customer.code} · ${customer.name}`
+			description: customer.name
 		});
 		await goto(resolve('/(app)/pelanggan'));
 	}

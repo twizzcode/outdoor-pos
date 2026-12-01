@@ -1,17 +1,33 @@
 <script lang="ts">
-	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { toast } from 'svelte-sonner';
 	import ReservationForm from '#lib/components/reservation-form.svelte';
-	import { findReservation } from '#lib/reservations/mock-data';
 	import type { Reservation } from '#lib/reservations/types';
+	import type { PageProps } from './$types';
 
-	const reservation = findReservation(page.params.id ?? '');
+	let { data }: PageProps = $props();
+	function initialReservation() {
+		return data.reservation;
+	}
+	const reservation = initialReservation();
 
 	async function save(value: Reservation) {
+		const body = new FormData();
+		body.set(
+			'reservation',
+			JSON.stringify({
+				...value,
+				items: value.items.map(({ variantId, quantity }) => ({ variantId, quantity }))
+			})
+		);
+		const response = await fetch('', { method: 'POST', body });
+		if (!response.ok) {
+			toast.error('Reservasi gagal diperbarui');
+			return;
+		}
 		toast.success('Reservasi diperbarui', {
-			description: 'Perubahan tersimpan selama sesi frontend.'
+			description: 'Perubahan tersimpan.'
 		});
 		await goto(resolve('/(app)/reservasi/[id]', { id: value.id }));
 	}
@@ -29,6 +45,10 @@
 		</div>
 		<ReservationForm
 			{reservation}
+			customers={data.customers}
+			inventoryProducts={data.products}
+			reservations={data.reservations}
+			transactions={data.transactions}
 			cancelHref={resolve('/(app)/reservasi/[id]', { id: reservation.id })}
 			onSave={save}
 		/>

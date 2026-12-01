@@ -18,8 +18,10 @@
 	import * as Table from '#lib/components/ui/table';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu';
 	import TransactionStatusBadge from '#lib/components/transaction-status-badge.svelte';
-	import { rupiah } from '#lib/inventory/mock-data';
-	import { rentalTransactions } from '#lib/transactions/mock-data';
+	import { rupiah } from '#lib/inventory/format';
+	import type { PageProps } from './$types';
+	let { data }: PageProps = $props();
+	const rentalTransactions = $derived(data.transactions);
 	import { rentalTotal } from '#lib/transactions/calculation';
 
 	let search = $state('');
@@ -226,7 +228,7 @@
 				</div>{/if}
 		</Card.Content>
 		<Card.Footer class="justify-between border-t text-sm text-muted-foreground">
-			<span>Menampilkan {filtered.length} transaksi</span><span>Data mock frontend</span>
+			<span>Menampilkan {filtered.length} transaksi</span><span>Data tersimpan</span>
 		</Card.Footer>
 	</Card.Root>
 </div>

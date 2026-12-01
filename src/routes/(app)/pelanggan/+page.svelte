@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
-	import { goto } from '$app/navigation';
+	import { goto, invalidateAll } from '$app/navigation';
 	import {
 		Ban,
 		CircleUserRound,
@@ -17,10 +17,10 @@
 	import * as Table from '#lib/components/ui/table';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu';
 	import CustomerStatusBadge from '#lib/components/customer-status-badge.svelte';
-	import { customers } from '#lib/customers/mock-data';
-	import { customerMetrics } from '#lib/customers/calculation';
-	import { rupiah } from '#lib/inventory/mock-data';
-	import { rentalTransactions } from '#lib/transactions/mock-data';
+	import type { PageProps } from './$types';
+	import { rupiah } from '#lib/inventory/format';
+	let { data }: PageProps = $props();
+	const customers = $derived(data.customers);
 
 	let search = $state('');
 	let status = $state('Semua status');
@@ -42,6 +42,19 @@
 	function editRoute(id: string) {
 		return resolve('/(app)/pelanggan/[id]/edit', { id });
 	}
+
+	async function toggleStatus(id: string, current: string) {
+		const body = new FormData();
+		body.set('id', id);
+		body.set('status', current === 'Aktif' ? 'Diblokir' : 'Aktif');
+		const response = await fetch('?/status', { method: 'POST', body });
+		if (!response.ok) {
+			toast.error('Status pelanggan gagal diperbarui');
+			return;
+		}
+		await invalidateAll();
+		toast.success(current === 'Aktif' ? 'Pelanggan diblokir' : 'Blokir pelanggan dibuka');
+	}
 </script>
 
 <svelte:head><title>Pelanggan — OutdoorPOS</title></svelte:head>
@@ -59,9 +72,7 @@
 	</section>
 
 	<section class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-		{#each [{ label: 'Total pelanggan', value: customers.length, detail: 'Terdaftar saat ini', icon: Users }, { label: 'Pelanggan aktif', value: customers.filter((item) => item.status === 'Aktif').length, detail: 'Dapat membuat transaksi', icon: CircleUserRound }, { label: 'Sedang menyewa', value: new Set(rentalTransactions
-							.filter((item) => ['Sedang disewa', 'Terlambat'].includes(item.status))
-							.map((item) => item.customerId)).size, detail: 'Punya sewa aktif', icon: ShoppingBasket }, { label: 'Diblokir', value: customers.filter((item) => item.status === 'Diblokir').length, detail: 'Tidak dapat menyewa', icon: Ban }] as stat (stat.label)}
+		{#each [{ label: 'Total pelanggan', value: customers.length, detail: 'Terdaftar saat ini', icon: Users }, { label: 'Pelanggan aktif', value: customers.filter((item) => item.status === 'Aktif').length, detail: 'Dapat membuat transaksi', icon: CircleUserRound }, { label: 'Sedang menyewa', value: customers.filter((item) => item.metrics.activeRentals > 0).length, detail: 'Punya sewa aktif', icon: ShoppingBasket }, { label: 'Diblokir', value: customers.filter((item) => item.status === 'Diblokir').length, detail: 'Tidak dapat menyewa', icon: Ban }] as stat (stat.label)}
 			<Card.Root class="py-5">
 				<Card.Content class="flex items-start justify-between px-5">
 					<div>
@@ -118,10 +129,10 @@
 							</Table.Head>
 						</Table.Row>
 					</Table.Header><Table.Body>
-						{#each filtered as customer (customer.id)}{@const metrics = customerMetrics(
-								customer.id,
-								rentalTransactions
-							)}<Table.Row class="cursor-pointer" onclick={() => goto(detailRoute(customer.id))}>
+						{#each filtered as customer (customer.id)}{@const metrics = customer.metrics}<Table.Row
+								class="cursor-pointer"
+								onclick={() => goto(detailRoute(customer.id))}
+							>
 								<Table.Cell>
 									<p class="font-medium">{customer.name}</p>
 									<p class="text-xs text-muted-foreground">
@@ -157,12 +168,7 @@
 													Edit pelanggan
 												</DropdownMenu.Item><DropdownMenu.Separator /><DropdownMenu.Item
 													variant="destructive"
-													onclick={() =>
-														toast.info(
-															customer.status === 'Aktif'
-																? 'Pelanggan diblokir secara mock'
-																: 'Blokir pelanggan dibuka secara mock'
-														)}
+													onclick={() => toggleStatus(customer.id, customer.status)}
 												>
 													{customer.status === 'Aktif' ? 'Blokir pelanggan' : 'Buka blokir'}
 												</DropdownMenu.Item>
@@ -175,10 +181,7 @@
 				</Table.Root>
 			</div>
 			<div class="grid gap-3 p-4 md:hidden">
-				{#each filtered as customer (customer.id)}{@const metrics = customerMetrics(
-						customer.id,
-						rentalTransactions
-					)}<a
+				{#each filtered as customer (customer.id)}{@const metrics = customer.metrics}<a
 						href={detailRoute(customer.id)}
 						class="rounded-xl border p-4 transition-colors hover:bg-muted/40"
 					>
@@ -213,7 +216,7 @@
 					<p class="mt-1 text-sm text-muted-foreground">Ubah pencarian atau filter.</p>
 				</div>{/if}
 		</Card.Content><Card.Footer class="justify-between border-t text-sm text-muted-foreground">
-			<span>{filtered.length} pelanggan</span><span>Data mock frontend</span>
+			<span>{filtered.length} pelanggan</span><span>Data tersimpan</span>
 		</Card.Footer>
 	</Card.Root>
 </div>

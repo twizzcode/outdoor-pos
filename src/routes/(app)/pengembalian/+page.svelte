@@ -15,16 +15,15 @@
 	import * as Table from '#lib/components/ui/table';
 	import ReturnStatusBadge from '#lib/components/return-status-badge.svelte';
 	import TransactionStatusBadge from '#lib/components/transaction-status-badge.svelte';
-	import { returnSummaries } from '#lib/returns/mock-data';
-	import { rentalTransactions } from '#lib/transactions/mock-data';
+	import type { PageProps } from './$types';
+	let { data }: PageProps = $props();
 
 	let search = $state('');
 	let status = $state('Semua status');
 	const statuses = ['Semua status', 'Menunggu', 'Jatuh tempo', 'Terlambat', 'Selesai'];
-	const records = returnSummaries.flatMap((summary) => {
-		const transaction = rentalTransactions.find((item) => item.id === summary.transactionId);
-		return transaction ? [{ summary, transaction }] : [];
-	});
+	const records = $derived(
+		data.records.map((record) => ({ summary: record, transaction: record.transaction }))
+	);
 	const filtered = $derived(
 		records.filter(
 			({ summary, transaction }) =>
@@ -173,7 +172,7 @@
 					<p class="mt-1 text-sm text-muted-foreground">Ubah pencarian atau filter.</p>
 				</div>{/if}
 		</Card.Content><Card.Footer class="justify-between border-t text-sm text-muted-foreground">
-			<span>{filtered.length} data pengembalian</span><span>Data mock frontend</span>
+			<span>{filtered.length} data pengembalian</span><span>Data tersimpan</span>
 		</Card.Footer>
 	</Card.Root>
 </div>

@@ -9,14 +9,20 @@
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu';
 	import { Badge } from '#lib/components/ui/badge';
 	import StatusBadge from '#lib/components/status-badge.svelte';
-	import { inventoryProducts, rupiah } from '#lib/inventory/mock-data';
+	import type { PageProps } from './$types';
+	import { rupiah } from '#lib/inventory/format';
+	let { data }: PageProps = $props();
+	const inventoryProducts = $derived(data.products);
 
 	let search = $state('');
 	let category = $state('Semua kategori');
 	let status = $state('Semua status');
 	let tracking = $state('Semua model');
 
-	const categories = ['Semua kategori', ...new Set(inventoryProducts.map((item) => item.category))];
+	const categories = $derived([
+		'Semua kategori',
+		...new Set(inventoryProducts.map((item) => item.category))
+	]);
 	const statuses = ['Semua status', 'Tersedia', 'Stok rendah', 'Perawatan', 'Habis'];
 	const trackingModes = ['Semua model', 'Jumlah stok', 'Kode unit'];
 
