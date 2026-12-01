@@ -3,6 +3,7 @@ import { client, db } from '../db';
 import {
 	categories,
 	customers,
+	inventoryMovements,
 	payments,
 	products,
 	productVariants,
@@ -11,7 +12,7 @@ import {
 	returnInspections,
 	returns
 } from '../db/schema';
-import { getReport, reportCsv } from './reports';
+import { getDashboard, getReport, reportCsv } from './reports';
 
 const suffix = crypto.randomUUID().slice(0, 8);
 const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(new Date());
@@ -137,6 +138,19 @@ assert.equal(report.revenue.reduce((sum, row) => sum + row.revenue, 0) >= 300_00
 const csv = await reportCsv('7 hari');
 assert.match(csv, /"Tenda, ""A""\n[^\n]+"/);
 assert.match(csv, /300000/);
+
+await db.insert(inventoryMovements).values(
+	['Stok awal', 'Penambahan stok'].map((reason) => ({
+		variantId: variant.id,
+		quantity: 1,
+		type: 'seed',
+		reason
+	}))
+);
+const { activities } = await getDashboard();
+assert.ok(activities.filter(({ title }) => title === 'Pergerakan stok').length > 1);
+assert.equal(new Set(activities.map(({ id }) => id)).size, activities.length);
+assert.ok(activities.every(({ time }) => time !== 'Invalid Date'));
 
 console.log('reports-service: ok');
 await client.end();

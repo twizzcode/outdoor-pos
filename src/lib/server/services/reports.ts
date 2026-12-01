@@ -208,10 +208,15 @@ export async function getDashboard() {
 		where p.archived_at is null and pv.archived_at is null group by p.id, p.name, p.tracking_mode, s.amount, u.amount
 		having case when p.tracking_mode = 'unit' then coalesce(u.amount, 0) else coalesce(s.amount, 0) end <= max(pv.low_stock_threshold)
 		order by available, p.name limit 3`);
-	const activities = await db.execute<{ title: string; detail: string; occurredAt: Date }>(sql`
-		(select 'Pergerakan stok' as title, reason as detail, created_at as occurred_at from inventory_movements order by created_at desc limit 3)
+	const activities = await db.execute<{
+		id: string;
+		title: string;
+		detail: string;
+		occurred_at: Date;
+	}>(sql`
+		(select 'stock:' || id as id, 'Pergerakan stok' as title, reason as detail, created_at as occurred_at from inventory_movements order by created_at desc limit 3)
 		union all
-		(select 'Perawatan ' || status as title, issue as detail, updated_at as occurred_at from maintenance_records order by updated_at desc limit 3)
+		(select 'maintenance:' || id as id, 'Perawatan ' || status as title, issue as detail, updated_at as occurred_at from maintenance_records order by updated_at desc limit 3)
 		order by occurred_at desc limit 4`);
 	return {
 		summary: {
@@ -229,9 +234,10 @@ export async function getDashboard() {
 			status: Number(row.available) === 0 ? 'Habis' : 'Stok rendah'
 		})),
 		activities: activities.map((row) => ({
+			id: row.id,
 			title: row.title,
 			detail: row.detail,
-			time: new Date(row.occurredAt).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' })
+			time: new Date(row.occurred_at).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' })
 		}))
 	};
 }

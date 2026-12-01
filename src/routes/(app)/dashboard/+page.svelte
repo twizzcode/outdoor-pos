@@ -132,7 +132,7 @@
 			</Card.Header>
 			<Card.Content>
 				<div class="space-y-5">
-					{#each activities as activity (activity.title)}
+					{#each activities as activity (activity.id)}
 						<div class="flex gap-3">
 							<span class="mt-1 size-2 shrink-0 rounded-full bg-foreground"></span>
 							<div class="min-w-0 flex-1">
