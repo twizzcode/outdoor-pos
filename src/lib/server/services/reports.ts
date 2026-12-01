@@ -34,10 +34,11 @@ function completedTransactions(period: ReportPeriod) {
 		transaction_values as (
 			select t.id, t.completed_at,
 				greatest(0, coalesce(sum((i.package_price + i.extra_daily_price * greatest(0, (t.return_date - t.start_date + 1) - 3)) * i.quantity), 0)::int - t.discount) as rental_revenue,
-				coalesce((select r.manual_fee + coalesce(sum(ri.damage_fee + ri.lost_fee), 0)::int from returns r left join return_inspections ri on ri.return_id = r.id where r.transaction_id = t.id and r.status = 'Selesai' group by r.id), 0) as fee_revenue
+				coalesce((select r.manual_fee + coalesce(sum(ri.damage_fee + ri.lost_fee), 0)::int from returns r left join return_inspections ri on ri.return_id = r.id where r.transaction_id = t.id and r.status = 'Selesai' group by r.id), 0) + coalesce(sum(i.extra_daily_price * i.quantity * greatest(0, ret.actual_return_date - t.return_date)), 0)::int as fee_revenue
 			from rental_transactions t
 			join report_range rr on t.completed_at >= rr.start_at and t.completed_at < rr.end_at
 			left join rental_items i on i.transaction_id = t.id
+			left join returns ret on ret.transaction_id = t.id and ret.status = 'Selesai'
 			where t.status = 'Selesai'
 			group by t.id
 		)`;
@@ -67,11 +68,13 @@ export async function getReport(periodInput: ReportPeriod): Promise<ReportData> 
 		with report_range as (${rangeSql(period)}),
 		item_values as (
 			select i.id, i.transaction_id, i.variant_id, i.quantity,
+				i.extra_daily_price * i.quantity * greatest(0, ret.actual_return_date - t.return_date) as late_fee,
 				((i.package_price + i.extra_daily_price * greatest(0, (t.return_date - t.start_date + 1) - 3)) * i.quantity)::numeric as gross,
 				t.discount, sum((i.package_price + i.extra_daily_price * greatest(0, (t.return_date - t.start_date + 1) - 3)) * i.quantity) over (partition by t.id)::numeric as transaction_gross
 			from rental_transactions t
 			join report_range rr on t.completed_at >= rr.start_at and t.completed_at < rr.end_at
 			join rental_items i on i.transaction_id = t.id
+			left join returns ret on ret.transaction_id = t.id and ret.status = 'Selesai'
 			where t.status = 'Selesai'
 		), return_fees as (
 			select r.transaction_id, ri.rental_item_id, sum(ri.damage_fee + ri.lost_fee)::int as item_fee
@@ -88,7 +91,7 @@ export async function getReport(periodInput: ReportPeriod): Promise<ReportData> 
 		select p.name, c.name as category, count(distinct iv.transaction_id)::int as rentals,
 			round(sum(
 				case when iv.transaction_gross = 0 then 0 else iv.gross / iv.transaction_gross * greatest(0, iv.transaction_gross - iv.discount) end +
-				coalesce(rf.item_fee, 0) +
+				coalesce(rf.item_fee, 0) + coalesce(iv.late_fee, 0) +
 				case when iv.transaction_gross = 0 then 0 else iv.gross / iv.transaction_gross * coalesce(rt.manual_fee, 0) end
 			))::int as revenue,
 			least(100, round(sum(iv.quantity)::numeric / greatest(ps.stock, 1) * 100))::int as utilization

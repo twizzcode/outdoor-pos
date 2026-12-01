@@ -3,7 +3,6 @@ import type { Actions, PageServerLoad } from './$types';
 import {
 	createTransaction,
 	getTransactionFormData,
-	recordPayment,
 	TransactionError,
 	type TransactionInput
 } from '#lib/server/services/transactions.ts';
@@ -14,28 +13,7 @@ export const actions: Actions = {
 		try {
 			const data = await request.formData();
 			const input = JSON.parse(String(data.get('transaction'))) as TransactionInput;
-			const transaction = await createTransaction(input, locals.user!.id);
-			const paid = Number(data.get('paid'));
-			if (paid > 0)
-				await recordPayment(
-					{
-						transactionId: transaction.id,
-						amount: paid,
-						method: input.paymentMethod,
-						kind: 'rental'
-					},
-					locals.user!.id
-				);
-			if (input.deposit > 0)
-				await recordPayment(
-					{
-						transactionId: transaction.id,
-						amount: input.deposit,
-						method: input.paymentMethod,
-						kind: 'deposit'
-					},
-					locals.user!.id
-				);
+			const transaction = await createTransaction(input, locals.user!.id, Number(data.get('paid')));
 			return { success: true, id: transaction.id };
 		} catch (error) {
 			if (error instanceof TransactionError) return fail(error.status, { message: error.message });

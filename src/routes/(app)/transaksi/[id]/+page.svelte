@@ -96,9 +96,7 @@
 				? 'Siap diambil'
 				: transaction.status === 'Siap diambil'
 					? 'Sedang disewa'
-					: ['Sedang disewa', 'Terlambat'].includes(transaction.status)
-						? 'Selesai'
-						: '';
+					: '';
 		if (target && (await post('status', { status: target })))
 			toast.success(`Status diubah menjadi ${target}`);
 	}
@@ -154,11 +152,17 @@
 				</div>
 			</div>
 			<div class="flex flex-wrap gap-2 print:hidden">
+				{#if ['Sedang disewa', 'Terlambat'].includes(transaction.status)}
+					<Button
+						variant="outline"
+						href={resolve('/(app)/pengembalian/[transactionId]', { transactionId: transaction.id })}
+					>
+						<PackageCheck />Catat pengembalian
+					</Button>
+				{/if}
 				<Button
 					variant="outline"
-					disabled={!['Reservasi', 'Siap diambil', 'Sedang disewa', 'Terlambat'].includes(
-						transaction.status
-					)}
+					disabled={!['Reservasi', 'Siap diambil'].includes(transaction.status)}
 					onclick={changeStatus}
 				>
 					<PackageCheck />Ubah status

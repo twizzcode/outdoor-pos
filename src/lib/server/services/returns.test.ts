@@ -99,13 +99,17 @@ const transaction = (await getTransaction(transactionRow.id))!;
 const quantityItem = transaction.items.find((item) => item.variantId === quantityVariant.id)!;
 const unitItem = transaction.items.find((item) => item.variantId === unitVariant.id)!;
 
+assert.deepEqual(
+	(await getReturn(transaction.id))?.units.map(({ id }) => id),
+	[unit.id]
+);
 const [good] = await saveInspections(
 	{
 		transactionId: transaction.id,
 		rows: [
 			{
 				rentalItemId: quantityItem.id,
-				condition: 'Baik',
+				condition: 'Rusak ringan',
 				quantity: 1,
 				damageFee: 0,
 				lostFee: 0,
@@ -144,6 +148,27 @@ await saveInspections(
 	null
 );
 assert.equal((await getReturn(transaction.id))!.inspections.length, 3);
+await assert.rejects(
+	saveInspections(
+		{
+			transactionId: transaction.id,
+			rows: [
+				{
+					rentalItemId: unitItem.id,
+					unitId: unit.id,
+					condition: 'Baik',
+					quantity: 1,
+					damageFee: 0,
+					lostFee: 0,
+					notes: '',
+					inspected: true
+				}
+			]
+		},
+		null
+	),
+	/Unit sudah diperiksa/
+);
 await saveInspections(
 	{
 		transactionId: transaction.id,
@@ -151,7 +176,7 @@ await saveInspections(
 			{
 				id: good.id,
 				rentalItemId: good.rentalItemId,
-				condition: 'Baik',
+				condition: 'Rusak ringan',
 				quantity: good.quantity,
 				damageFee: good.damageFee,
 				lostFee: good.lostFee,
@@ -192,13 +217,13 @@ const result = await finalizeReturn(
 );
 assert.equal(result.financials.charges, 140_000);
 assert.equal(result.financials.depositRefund, 0);
-assert.equal(result.financials.additionalPayment, 40_000);
+assert.equal(result.financials.additionalPayment, 140_000);
 assert.equal((await getReturn(transaction.id))!.status, 'Selesai');
 const [stock] = await db
 	.select({ amount: sql<number>`coalesce(sum(${inventoryMovements.quantity}), 0)::int` })
 	.from(inventoryMovements)
 	.where(eq(inventoryMovements.variantId, quantityVariant.id));
-assert.equal(stock.amount, 1);
+assert.equal(stock.amount, 0);
 assert.equal(
 	(await db.select().from(maintenanceRecords).where(eq(maintenanceRecords.unitId, unit.id))).length,
 	1
@@ -207,7 +232,7 @@ assert.equal(
 	(await db.select().from(payments).where(eq(payments.transactionId, transaction.id)))
 		.filter((row) => row.kind === 'charge')
 		.reduce((sum, row) => sum + row.amount, 0),
-	40_000
+	140_000
 );
 await assert.rejects(
 	finalizeReturn(

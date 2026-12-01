@@ -42,6 +42,8 @@ function validDate(value: string) {
 	);
 }
 function normalize(input: ReservationInput) {
+	if (!['Draft', 'Dikonfirmasi', 'Siap diambil'].includes(input.status))
+		throw new ReservationError('Status reservasi tidak valid');
 	if (
 		!validDate(input.startDate) ||
 		!validDate(input.returnDate) ||
@@ -315,7 +317,7 @@ export async function updateReservation(
 const transitions: Record<string, ReservationStatus[]> = {
 	Draft: ['Dikonfirmasi', 'Dibatalkan'],
 	Dikonfirmasi: ['Siap diambil', 'Dibatalkan'],
-	'Siap diambil': ['Dikonversi', 'Dibatalkan']
+	'Siap diambil': ['Dibatalkan']
 };
 export async function transitionReservation(
 	id: string,

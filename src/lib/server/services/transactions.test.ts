@@ -174,7 +174,31 @@ const disjoint = await createTransaction(
 await transitionTransaction(disjoint.id, 'Siap diambil', null);
 await assignUnits(disjoint.id, [{ variantId: unitVariant.id, unitIds: [unit.id] }], null);
 
+await transitionTransaction(first.id, 'Sedang disewa', null);
+await assert.rejects(
+	transitionTransaction(disjoint.id, 'Sedang disewa', null),
+	/Unit tidak tersedia/
+);
+
 const transactionCount = (await listTransactions()).length;
+await assert.rejects(
+	createTransaction(
+		{
+			customerId: customer.id,
+			startDate: '2027-07-01',
+			returnDate: '2027-07-03',
+			discount: 0,
+			deposit: 0,
+			paymentMethod: 'Tunai',
+			notes: '',
+			items: [{ variantId: quantityVariant.id, quantity: 1 }]
+		},
+		null,
+		1.5
+	),
+	/Jumlah pembayaran/
+);
+assert.equal((await listTransactions()).length, transactionCount);
 await assert.rejects(
 	createTransaction(
 		{
@@ -226,6 +250,9 @@ await assert.rejects(
 		null
 	)
 );
+
+await transitionTransaction(converted.id, 'Sedang disewa', null);
+await assert.rejects(transitionTransaction(converted.id, 'Selesai', null), /Perubahan status/);
 
 await archiveProduct(quantityProduct.id, null);
 await archiveProduct(unitProduct.id, null);

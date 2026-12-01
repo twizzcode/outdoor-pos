@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { deserialize } from '$app/forms';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import {
@@ -64,9 +65,9 @@
 
 	async function convertReservation() {
 		convertOpen = false;
-		const response = await fetch('?/convert', { method: 'POST' });
-		const result = await response.json();
-		if (!response.ok || !result.data?.id) {
+		const response = await fetch('?/convert', { method: 'POST', body: new FormData() });
+		const result = deserialize<{ id: string }, { message: string }>(await response.text());
+		if (result.type !== 'success' || !result.data?.id) {
 			toast.error('Reservasi gagal dikonversi');
 			return;
 		}

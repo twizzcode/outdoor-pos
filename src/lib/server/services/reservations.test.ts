@@ -11,19 +11,23 @@ import {
 } from './reservations';
 
 const suffix = crypto.randomUUID().slice(0, 8);
-const customer = await createCustomer(
-	{
-		name: 'Pelanggan Reservasi',
-		phone: '081234567890',
-		email: '',
-		address: 'Yogyakarta',
-		identityNumber: `RES-${suffix}`,
-		emergencyContact: '',
-		status: 'Aktif',
-		notes: ''
-	},
-	null
-);
+const customer = await makeCustomer('');
+const otherCustomer = await makeCustomer('-B');
+async function makeCustomer(tag: string) {
+	return createCustomer(
+		{
+			name: 'Pelanggan Reservasi',
+			phone: '081234567890',
+			email: '',
+			address: 'Yogyakarta',
+			identityNumber: `RES-${suffix}${tag}`,
+			emergencyContact: '',
+			status: 'Aktif',
+			notes: ''
+		},
+		null
+	);
+}
 const product = await createProduct(
 	{
 		name: 'Produk Reservasi',
@@ -64,7 +68,7 @@ assert.deepEqual(await getAvailability([variant], base.startDate, base.returnDat
 ]);
 const results = await Promise.allSettled([
 	createReservation(base, null),
-	createReservation(base, null)
+	createReservation({ ...base, customerId: otherCustomer.id }, null)
 ]);
 assert.equal(results.filter((result) => result.status === 'fulfilled').length, 1);
 assert.equal(results.filter((result) => result.status === 'rejected').length, 1);
@@ -84,6 +88,12 @@ await updateReservation(created.id, { ...base, returnDate: '2026-12-04' }, null)
 assert.equal((await getReservation(created.id))?.returnDate, '2026-12-04');
 await transitionReservation(created.id, 'Dikonfirmasi', null);
 assert.equal((await getReservation(created.id))?.status, 'Dikonfirmasi');
+await transitionReservation(created.id, 'Siap diambil', null);
+await assert.rejects(transitionReservation(created.id, 'Dikonversi', null), /Perubahan status/);
+await assert.rejects(
+	updateReservation(created.id, { ...base, status: 'Dikonversi' as never }, null),
+	/Status reservasi/
+);
 await transitionReservation(created.id, 'Dibatalkan', null);
 assert.equal((await getAvailability([variant], base.startDate, base.returnDate))[0].available, 1);
 await assert.rejects(updateReservation(created.id, base, null));

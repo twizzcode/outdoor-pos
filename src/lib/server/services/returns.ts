@@ -12,7 +12,7 @@ import {
 	returnInspections,
 	returns
 } from '../db/schema';
-import { lateDays, lateFee, returnFinancials } from '#lib/returns/calculation';
+import { lateDays, returnFinancials } from '#lib/returns/calculation';
 import type { ReturnCondition, ReturnInspection, ReturnStatus } from '#lib/returns/types';
 import { getTransaction, listTransactions } from './transactions';
 
@@ -90,19 +90,22 @@ export async function saveInspections(
 			.select()
 			.from(rentalItems)
 			.where(eq(rentalItems.transactionId, input.transactionId));
+		const assignments = await tx
+			.select()
+			.from(rentalItemUnits)
+			.where(
+				inArray(
+					rentalItemUnits.rentalItemId,
+					items.map((item) => item.id)
+				)
+			);
 		const saved: (typeof returnInspections.$inferSelect)[] = [];
 		for (const row of input.rows) {
 			const item = items.find((candidate) => candidate.id === row.rentalItemId);
 			if (!item) throw new ReturnError('Barang sewa tidak ditemukan', 404);
-			if (row.unitId) {
-				const [assignment] = await tx
-					.select()
-					.from(rentalItemUnits)
-					.where(
-						and(eq(rentalItemUnits.rentalItemId, item.id), eq(rentalItemUnits.unitId, row.unitId))
-					);
-				if (!assignment) throw new ReturnError('Unit tidak termasuk transaksi', 409);
-			}
+			const units = assignments.filter((assignment) => assignment.rentalItemId === item.id);
+			if (units.length ? !units.some((unit) => unit.unitId === row.unitId) : row.unitId)
+				throw new ReturnError('Unit tidak termasuk barang sewa', 409);
 			const values = {
 				rentalItemId: row.rentalItemId,
 				unitId: row.unitId ?? null,
@@ -135,6 +138,8 @@ export async function saveInspections(
 			.select()
 			.from(returnInspections)
 			.where(eq(returnInspections.returnId, record.id));
+		const units = all.flatMap((row) => (row.unitId ? [row.unitId] : []));
+		if (new Set(units).size !== units.length) throw new ReturnError('Unit sudah diperiksa', 409);
 		for (const item of items)
 			if (
 				all
@@ -171,11 +176,22 @@ export async function finalizeReturn(
 			.where(eq(rentalTransactions.id, input.transactionId))
 			.for('update');
 		if (!transaction) throw new ReturnError('Transaksi tidak ditemukan', 404);
+		if (transaction.status !== 'Sedang disewa')
+			throw new ReturnError('Transaksi tidak dapat dikembalikan', 409);
 		const record = await ensureReturn(tx, input.transactionId);
 		const items = await tx
 			.select()
 			.from(rentalItems)
 			.where(eq(rentalItems.transactionId, transaction.id));
+		const assignments = await tx
+			.select()
+			.from(rentalItemUnits)
+			.where(
+				inArray(
+					rentalItemUnits.rentalItemId,
+					items.map((item) => item.id)
+				)
+			);
 		const inspections = await tx
 			.select()
 			.from(returnInspections)
@@ -183,6 +199,15 @@ export async function finalizeReturn(
 			.for('update');
 		for (const item of items) {
 			const rows = inspections.filter((row) => row.rentalItemId === item.id);
+			const units = assignments.filter((unit) => unit.rentalItemId === item.id);
+			if (
+				units.length &&
+				(rows.length !== units.length ||
+					units.some(
+						(unit) => !rows.some((row) => row.unitId === unit.unitId && row.quantity === 1)
+					))
+			)
+				throw new ReturnError('Setiap unit wajib diperiksa tepat sekali', 409);
 			if (
 				rows.reduce((sum, row) => sum + row.quantity, 0) !== item.quantity ||
 				rows.some((row) => !row.inspected)
@@ -204,11 +229,16 @@ export async function finalizeReturn(
 				.where(inArray(inventoryUnits.id, unitIds))
 				.orderBy(asc(inventoryUnits.id))
 				.for('update');
-		await tx
+		const receipts = await tx
 			.select()
 			.from(payments)
 			.where(eq(payments.transactionId, transaction.id))
 			.for('update');
+		const depositReceived = receipts.reduce(
+			(total, row) =>
+				total + (row.kind === 'deposit' ? row.amount : row.kind === 'refund' ? -row.amount : 0),
+			0
+		);
 		for (const inspection of inspections) {
 			const item = items.find((candidate) => candidate.id === inspection.rentalItemId)!;
 			if (inspection.unitId) {
@@ -247,7 +277,14 @@ export async function finalizeReturn(
 					reason: inspection.notes || inspection.condition,
 					actorId
 				});
-			else if (inspection.condition !== 'Baik')
+			else if (inspection.condition !== 'Baik') {
+				await tx.insert(inventoryMovements).values({
+					variantId: item.variantId,
+					quantity: -inspection.quantity,
+					type: 'maintenance-out',
+					reason: inspection.notes || inspection.condition,
+					actorId
+				});
 				await tx.insert(maintenanceRecords).values({
 					variantId: item.variantId,
 					sourceReturnId: record.id,
@@ -258,17 +295,17 @@ export async function finalizeReturn(
 					location: 'Area pemeriksaan',
 					createdBy: actorId
 				});
+			}
 		}
-		const transactionView = await getTransaction(transaction.id);
-		if (!transactionView) throw new ReturnError('Transaksi tidak ditemukan', 404);
-		const lateCharge = lateFee(
-			transactionView.items,
-			lateDays(transaction.returnDate, input.actualReturnDate)
+		const daysLate = lateDays(transaction.returnDate, input.actualReturnDate);
+		const lateCharge = items.reduce(
+			(sum, item) => sum + item.extraDailyPrice * item.quantity * daysLate,
+			0
 		);
 		const damage = inspections.reduce((sum, row) => sum + row.damageFee, 0);
 		const lost = inspections.reduce((sum, row) => sum + row.lostFee, 0);
 		const financials = returnFinancials(
-			transaction.deposit,
+			Math.max(0, depositReceived),
 			lateCharge,
 			damage,
 			lost,
@@ -323,12 +360,28 @@ export async function getReturn(transactionId: string) {
 				.where(eq(returnInspections.returnId, record.id))
 				.orderBy(returnInspections.createdAt)
 		: [];
-	const unitIds = inspections.flatMap((row) => (row.unitId ? [row.unitId] : []));
-	const units = unitIds.length
-		? await db.select().from(inventoryUnits).where(inArray(inventoryUnits.id, unitIds))
-		: [];
+	const units = await db
+		.select({
+			rentalItemId: rentalItemUnits.rentalItemId,
+			id: inventoryUnits.id,
+			code: inventoryUnits.code
+		})
+		.from(rentalItemUnits)
+		.innerJoin(inventoryUnits, eq(inventoryUnits.id, rentalItemUnits.unitId))
+		.where(
+			inArray(
+				rentalItemUnits.rentalItemId,
+				transaction.items.map((item) => item.id)
+			)
+		);
+	const received = await db
+		.select({ kind: payments.kind, amount: payments.amount })
+		.from(payments)
+		.where(and(eq(payments.transactionId, transactionId), eq(payments.kind, 'deposit')));
 	return {
 		transaction,
+		units,
+		depositReceived: received.reduce((total, row) => total + row.amount, 0),
 		id: record?.id,
 		status: (record?.status ?? 'Menunggu') as ReturnStatus,
 		actualReturnDate: record?.actualReturnDate ?? undefined,

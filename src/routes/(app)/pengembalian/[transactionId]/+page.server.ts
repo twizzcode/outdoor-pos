@@ -16,11 +16,11 @@ export const actions: Actions = {
 	inspect: async ({ request, params, locals }) => {
 		try {
 			const data = await request.formData();
-			await saveInspections(
+			const [inspection] = await saveInspections(
 				{ transactionId: params.transactionId, rows: JSON.parse(String(data.get('rows'))) },
 				locals.user!.id
 			);
-			return { success: true };
+			return { success: true, id: inspection.id };
 		} catch (error) {
 			if (error instanceof ReturnError) return fail(error.status, { message: error.message });
 			if (error instanceof SyntaxError)

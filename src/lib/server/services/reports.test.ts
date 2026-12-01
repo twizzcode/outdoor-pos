@@ -132,11 +132,11 @@ await assert.rejects(getReport('1 tahun' as never));
 const report = await getReport('7 hari');
 const productRow = report.products.find((row) => row.name === productName);
 assert.equal(productRow?.rentals, 1);
-assert.equal(productRow?.revenue, 280_000);
-assert.equal(report.revenue.reduce((sum, row) => sum + row.revenue, 0) >= 280_000, true);
+assert.equal(productRow?.revenue, 300_000);
+assert.equal(report.revenue.reduce((sum, row) => sum + row.revenue, 0) >= 300_000, true);
 const csv = await reportCsv('7 hari');
 assert.match(csv, /"Tenda, ""A""\n[^\n]+"/);
-assert.match(csv, /280000/);
+assert.match(csv, /300000/);
 
 console.log('reports-service: ok');
 await client.end();

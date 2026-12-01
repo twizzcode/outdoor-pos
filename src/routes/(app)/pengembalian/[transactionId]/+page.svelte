@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { deserialize } from '$app/forms';
 	import { invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import {
@@ -50,45 +51,58 @@
 	let completed = $state(summary.status === 'Selesai');
 	let submitted = $state(false);
 
-	let inspections = $state<(ReturnInspection & { unitId?: string })[]>(
-		summary.inspections.length
-			? structuredClone(summary.inspections)
-			: transaction.items.flatMap((item) => {
-					if (item.unitCodes.length) {
-						return item.unitCodes.map((unitCode, index) => ({
-							id: `${item.id}-${index}`,
-							rentalItemId: item.id,
-							productName: item.productName,
-							variantName: item.variantName,
-							unitCode,
-							expectedQuantity: 1,
-							returnedQuantity: 1,
-							lostQuantity: 0,
-							condition: 'Baik' as const,
-							damageFee: 0,
-							lostFee: 0,
-							notes: '',
-							inspected: completed
-						}));
-					}
-					return [
-						{
-							id: item.id,
-							rentalItemId: item.id,
-							productName: item.productName,
-							variantName: item.variantName,
-							expectedQuantity: item.quantity,
-							returnedQuantity: item.quantity,
-							lostQuantity: 0,
-							condition: 'Baik' as const,
-							damageFee: 0,
-							lostFee: 0,
-							notes: '',
-							inspected: completed
-						}
-					];
-				})
-	);
+	let inspections = $state<(ReturnInspection & { unitId?: string })[]>([
+		...summary.inspections,
+		...transaction.items.flatMap((item): (ReturnInspection & { unitId?: string })[] => {
+			if (completed) return [];
+			if (item.unitCodes.length) {
+				return summary.units
+					.filter(
+						(unit) =>
+							unit.rentalItemId === item.id &&
+							!summary.inspections.some((row) => row.unitId === unit.id)
+					)
+					.map((unit) => ({
+						id: `draft-${unit.id}`,
+						unitId: unit.id,
+						rentalItemId: item.id,
+						productName: item.productName,
+						variantName: item.variantName,
+						unitCode: unit.code,
+						expectedQuantity: 1,
+						returnedQuantity: 1,
+						lostQuantity: 0,
+						condition: 'Baik' as const,
+						damageFee: 0,
+						lostFee: 0,
+						notes: '',
+						inspected: completed
+					}));
+			}
+			const remaining =
+				item.quantity -
+				summary.inspections
+					.filter((row) => row.rentalItemId === item.id)
+					.reduce((total, row) => total + row.expectedQuantity, 0);
+			if (remaining <= 0) return [];
+			return [
+				{
+					id: `draft-${item.id}`,
+					rentalItemId: item.id,
+					productName: item.productName,
+					variantName: item.variantName,
+					expectedQuantity: remaining,
+					returnedQuantity: remaining,
+					lostQuantity: 0,
+					condition: 'Baik' as const,
+					damageFee: 0,
+					lostFee: 0,
+					notes: '',
+					inspected: completed
+				}
+			];
+		})
+	]);
 
 	const daysLate = $derived(transaction ? lateDays(transaction.returnDate, actualReturnDate) : 0);
 	const lateCharge = $derived(transaction ? lateFee(transaction.items, daysLate) : 0);
@@ -100,7 +114,7 @@
 	);
 	const financials = $derived(
 		returnFinancials(
-			transaction?.deposit ?? 0,
+			summary.depositReceived,
 			lateCharge,
 			damageCharge,
 			lostCharge,
@@ -129,28 +143,32 @@
 	}
 
 	async function markInspected(inspection: ReturnInspection & { unitId?: string }) {
-		if (inspection.returnedQuantity + inspection.lostQuantity !== inspection.expectedQuantity) {
-			toast.error('Jumlah kembali dan hilang harus sesuai jumlah disewa');
+		const isDraft = inspection.id.startsWith('draft-');
+		const quantity =
+			inspection.condition === 'Hilang' ? inspection.lostQuantity : inspection.returnedQuantity;
+		if (
+			!Number.isInteger(quantity) ||
+			quantity < 1 ||
+			quantity > inspection.expectedQuantity ||
+			((!isDraft || inspection.unitId) && quantity !== inspection.expectedQuantity)
+		) {
+			toast.error('Jumlah pemeriksaan tidak valid');
 			return;
 		}
 		if (inspection.condition !== 'Baik' && !inspection.notes.trim()) {
 			toast.error('Tambahkan catatan untuk kondisi bermasalah');
 			return;
 		}
-		inspection.inspected = true;
 		const body = new FormData();
 		body.set(
 			'rows',
 			JSON.stringify([
 				{
-					id:
-						inspection.id.startsWith('cart-') || inspection.id === inspection.rentalItemId
-							? undefined
-							: inspection.id,
+					id: isDraft ? undefined : inspection.id,
 					rentalItemId: inspection.rentalItemId,
 					unitId: inspection.unitId,
 					condition: inspection.condition,
-					quantity: inspection.expectedQuantity,
+					quantity,
 					damageFee: Number(inspection.damageFee),
 					lostFee: Number(inspection.lostFee),
 					notes: inspection.notes,
@@ -159,11 +177,28 @@
 			])
 		);
 		const response = await fetch('?/inspect', { method: 'POST', body });
-		if (!response.ok) {
-			inspection.inspected = false;
+		const result = deserialize<{ id: string }, { message: string }>(await response.text());
+		if (result.type !== 'success' || !result.data?.id) {
 			toast.error('Pemeriksaan gagal disimpan');
 			return;
 		}
+		const remaining = inspection.expectedQuantity - quantity;
+		if (remaining > 0)
+			inspections.push({
+				...inspection,
+				expectedQuantity: remaining,
+				returnedQuantity: remaining,
+				lostQuantity: 0,
+				condition: 'Baik',
+				damageFee: 0,
+				lostFee: 0,
+				notes: '',
+				inspected: false
+			});
+		inspection.id = result.data.id;
+		inspection.expectedQuantity = quantity;
+		changeCondition(inspection);
+		inspection.inspected = true;
 		toast.success('Pemeriksaan barang disimpan', {
 			description: inspection.unitCode ?? inspection.productName
 		});

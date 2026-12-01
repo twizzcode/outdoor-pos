@@ -18,7 +18,7 @@ BETTER_AUTH_SECRET=ganti-dengan-rahasia-acak-panjang
 SEED_ADMIN_PASSWORD=ganti-password-admin
 ```
 
-`ORIGIN` harus sama dengan alamat yang dibuka di browser. `BETTER_AUTH_SECRET` minimal 32 karakter.
+`ORIGIN` harus sama dengan alamat yang dibuka di browser. `BETTER_AUTH_SECRET` minimal 32 karakter. Pendaftaran publik dinonaktifkan; semua akun yang sudah ada dianggap staf. Tinjau akun lama sebelum memakai database yang sebelumnya mengizinkan pendaftaran publik.
 
 ## Migrasi dan seed
 

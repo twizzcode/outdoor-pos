@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { deserialize } from '$app/forms';
 	import { resolve } from '$app/paths';
 	import { goto } from '$app/navigation';
 	import {
@@ -124,8 +125,8 @@
 		);
 		body.set('paid', String(Number(paid || 0)));
 		const response = await fetch('', { method: 'POST', body });
-		const result = await response.json();
-		if (!response.ok || !result.data?.id) {
+		const result = deserialize<{ id: string }, { message: string }>(await response.text());
+		if (result.type !== 'success' || !result.data?.id) {
 			toast.error('Transaksi gagal dibuat');
 			return;
 		}

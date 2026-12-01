@@ -211,8 +211,14 @@ async function insertItems(
 		.returning();
 }
 
-export async function createTransaction(input: TransactionInput, actorId: string | null) {
+export async function createTransaction(
+	input: TransactionInput,
+	actorId: string | null,
+	paid?: number
+) {
 	const value = normalize(input);
+	if (paid !== undefined && (!Number.isInteger(paid) || paid < 0 || paid > 2_147_483_647))
+		throw new TransactionError('Jumlah pembayaran tidak valid');
 	return db.transaction(async (tx) => {
 		await assertCustomer(tx, value.customerId);
 		const variants = await lockVariants(
@@ -236,6 +242,21 @@ export async function createTransaction(input: TransactionInput, actorId: string
 			})
 			.returning();
 		await insertItems(tx, transaction.id, value.items, variants);
+		if (paid !== undefined) {
+			const receipts = [
+				{ kind: 'rental', amount: paid },
+				{ kind: 'deposit', amount: value.deposit }
+			].filter(({ amount }) => amount > 0);
+			if (receipts.length)
+				await tx.insert(payments).values(
+					receipts.map((receipt) => ({
+						...receipt,
+						transactionId: transaction.id,
+						method: value.paymentMethod,
+						actorId
+					}))
+				);
+		}
 		return transaction;
 	});
 }
@@ -293,8 +314,7 @@ export async function convertReservation(reservationId: string, actorId: string 
 
 const transitions: Record<string, TransactionStatus[]> = {
 	Reservasi: ['Siap diambil', 'Dibatalkan'],
-	'Siap diambil': ['Sedang disewa', 'Dibatalkan'],
-	'Sedang disewa': ['Selesai']
+	'Siap diambil': ['Sedang disewa', 'Dibatalkan']
 };
 export async function transitionTransaction(
 	id: string,
@@ -326,10 +346,43 @@ export async function transitionTransaction(
 				.groupBy(rentalItems.id, products.trackingMode);
 			if (items.some((item) => item.trackingMode === 'unit' && item.assigned !== item.quantity))
 				throw new TransactionError('Unit fisik belum lengkap', 409);
+			const assignments = await tx
+				.select({ unitId: rentalItemUnits.unitId })
+				.from(rentalItemUnits)
+				.where(
+					inArray(
+						rentalItemUnits.rentalItemId,
+						items.map((item) => item.id)
+					)
+				);
+			const ids = assignments.map(({ unitId }) => unitId);
+			if (ids.length) {
+				const units = await tx
+					.select()
+					.from(inventoryUnits)
+					.where(inArray(inventoryUnits.id, ids))
+					.orderBy(asc(inventoryUnits.id))
+					.for('update');
+				const held = await tx
+					.select({ id: rentalItemUnits.unitId })
+					.from(rentalItemUnits)
+					.innerJoin(rentalItems, eq(rentalItems.id, rentalItemUnits.rentalItemId))
+					.innerJoin(rentalTransactions, eq(rentalTransactions.id, rentalItems.transactionId))
+					.where(
+						and(
+							inArray(rentalItemUnits.unitId, ids),
+							ne(rentalTransactions.id, id),
+							eq(rentalTransactions.status, 'Sedang disewa')
+						)
+					)
+					.limit(1);
+				if (held.length || units.some((unit) => unit.archivedAt || unit.condition !== 'Baik'))
+					throw new TransactionError('Unit tidak tersedia untuk diambil', 409);
+			}
 		}
 		const [updated] = await tx
 			.update(rentalTransactions)
-			.set({ status: target, completedAt: target === 'Selesai' ? new Date() : null })
+			.set({ status: target })
 			.where(eq(rentalTransactions.id, id))
 			.returning();
 		return updated;
@@ -420,25 +473,35 @@ export async function recordPayment(
 	},
 	actorId: string | null
 ) {
-	if (!Number.isInteger(input.amount) || input.amount < 1)
+	if (!Number.isInteger(input.amount) || input.amount < 1 || input.amount > 2_147_483_647)
 		throw new TransactionError('Jumlah pembayaran tidak valid');
-	const [transaction] = await db
-		.select()
-		.from(rentalTransactions)
-		.where(eq(rentalTransactions.id, input.transactionId));
-	if (!transaction) throw new TransactionError('Transaksi tidak ditemukan', 404);
-	const [payment] = await db
-		.insert(payments)
-		.values({
-			transactionId: input.transactionId,
-			amount: input.amount,
-			method: input.method.trim() || '-',
-			kind: input.kind,
-			note: input.note?.trim() ?? '',
-			actorId
-		})
-		.returning();
-	return payment;
+	if (!['rental', 'deposit', 'charge', 'adjustment'].includes(input.kind))
+		throw new TransactionError('Jenis pembayaran tidak valid');
+	return db.transaction(async (tx) => {
+		const [transaction] = await tx
+			.select()
+			.from(rentalTransactions)
+			.where(eq(rentalTransactions.id, input.transactionId))
+			.for('update');
+		if (!transaction) throw new TransactionError('Transaksi tidak ditemukan', 404);
+		if (
+			transaction.status === 'Dibatalkan' ||
+			(input.kind === 'deposit' && transaction.status === 'Selesai')
+		)
+			throw new TransactionError('Pembayaran tidak dapat dicatat untuk status ini', 409);
+		const [payment] = await tx
+			.insert(payments)
+			.values({
+				transactionId: input.transactionId,
+				amount: input.amount,
+				method: input.method.trim() || '-',
+				kind: input.kind,
+				note: input.note?.trim() ?? '',
+				actorId
+			})
+			.returning();
+		return payment;
+	});
 }
 
 async function viewRows(where?: ReturnType<typeof eq>) {
