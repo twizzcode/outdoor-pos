@@ -29,9 +29,15 @@ bun run db:seed
 
 Seed membuat admin `admin@outdoorpos.id` dengan password dari `SEED_ADMIN_PASSWORD`, ditambah contoh kategori, produk, pelanggan, reservasi, transaksi, pembayaran, pengembalian, dan perawatan.
 
+## Deploy dengan Neon
+
+Gunakan database Neon kosong atau database yang sudah memakai migrasi dari repo ini. `DATABASE_URL` harus menunjuk ke database yang sesuai, bukan sekadar ke proyek Neon yang benar. Skema lama yang masih memakai `products.base_sku` tidak kompatibel; pertahankan database tersebut sampai data selesai dimigrasikan dan diverifikasi.
+
+Atur `DATABASE_URL`, `ORIGIN` (URL HTTPS aplikasi), dan `BETTER_AUTH_SECRET` di lingkungan deployment. Jalankan `bun run db:migrate` pada database target sebelum membuka aplikasi. `db:seed` juga membuat data contoh, jadi gunakan hanya untuk development atau staging. Pendaftaran publik ditutup; siapkan akun staf lewat provisioning terkontrol sebelum membuka production.
+
 ## Reset database development
 
-Reset menghapus seluruh schema `public`. Perintah menolak berjalan saat `NODE_ENV=production` dan butuh konfirmasi eksplisit:
+Reset menghapus schema `public` dan riwayat migrasi di schema `drizzle`. Perintah menolak berjalan saat `NODE_ENV=production` dan butuh konfirmasi eksplisit:
 
 ```sh
 CONFIRM_DB_RESET=outdoor-pos bun run db:reset

@@ -681,7 +681,7 @@
 			<Card.Root class="h-fit">
 				<Card.Header>
 					<Card.Title>Siap disimpan?</Card.Title><Card.Description>
-						Data ini masih memakai penyimpanan mock frontend.
+						Data ini akan disimpan ke inventaris.
 					</Card.Description>
 				</Card.Header><Card.Content class="space-y-3">
 					<div class="flex gap-2 rounded-xl bg-muted p-3 text-xs text-muted-foreground">

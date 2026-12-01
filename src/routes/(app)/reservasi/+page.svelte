@@ -277,7 +277,7 @@
 							Reservasi tidak ditemukan.
 						</div>{/if}
 				</Card.Content><Card.Footer class="border-t text-sm text-muted-foreground">
-					{filtered.length} reservasi · Data mock frontend
+					{filtered.length} reservasi
 				</Card.Footer>
 			</Card.Root>
 		</Tabs.Content>

@@ -535,7 +535,7 @@
 		<Dialog.Content class="sm:max-w-lg">
 			<Dialog.Header>
 				<Dialog.Title>Selesaikan pengembalian?</Dialog.Title><Dialog.Description>
-					Perubahan mock akan menandai transaksi selesai sampai halaman dimuat ulang.
+					Finalisasi menyimpan pemeriksaan dan memperbarui stok serta status transaksi.
 				</Dialog.Description>
 			</Dialog.Header>
 			<div class="space-y-4">
@@ -595,9 +595,7 @@
 	<div class="flex min-h-[60vh] flex-col items-center justify-center text-center">
 		<FileText class="mb-4 size-10 text-muted-foreground" />
 		<h1 class="text-xl font-semibold">Pengembalian tidak ditemukan</h1>
-		<p class="mt-1 text-sm text-muted-foreground">
-			Transaksi ini tidak punya data pengembalian mock.
-		</p>
+		<p class="mt-1 text-sm text-muted-foreground">Data pengembalian transaksi tidak tersedia.</p>
 		<Button href={resolve('/(app)/pengembalian')} class="mt-5">
 			<ArrowLeft />Kembali ke daftar
 		</Button>

@@ -299,7 +299,7 @@
 					<Card.Root>
 						<Card.Header>
 							<Card.Title>Riwayat perubahan</Card.Title><Card.Description>
-								Aktivitas mock terakhir untuk produk ini.
+								Aktivitas terakhir untuk produk ini.
 							</Card.Description>
 						</Card.Header><Card.Content>
 							<div
@@ -495,7 +495,7 @@
 				</Dialog.Description>
 			</Dialog.Header>
 			<div class="rounded-xl bg-destructive/10 p-3 text-sm text-destructive">
-				Aksi mock ini hanya mengarahkan kembali ke daftar inventaris.
+				Produk yang diarsipkan tidak dapat dipilih untuk sewa baru.
 			</div>
 			<Dialog.Footer>
 				<Button variant="outline" onclick={() => (archiveOpen = false)}>Batal</Button><Button

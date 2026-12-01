@@ -211,7 +211,7 @@
 			<Card.Root>
 				<Card.Header>
 					<Card.Title>Katalog barang</Card.Title><Card.Description>
-						Harga per paket 3H2M. Ketersediaan memakai data mock saat ini.
+						Harga per paket 3H2M. Stok diperiksa ulang saat transaksi disimpan.
 					</Card.Description>
 					<div class="grid gap-3 pt-3 sm:grid-cols-[1fr_200px]">
 						<label class="relative">
@@ -376,7 +376,7 @@
 		<Dialog.Content class="sm:max-w-lg">
 			<Dialog.Header>
 				<Dialog.Title>Tinjau transaksi</Dialog.Title><Dialog.Description>
-					Periksa ringkasan sebelum membuat transaksi mock.
+					Periksa ringkasan sebelum membuat transaksi.
 				</Dialog.Description>
 			</Dialog.Header>
 			<div class="space-y-4">

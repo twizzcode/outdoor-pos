@@ -440,7 +440,7 @@
 	<div class="flex min-h-[60vh] flex-col items-center justify-center text-center">
 		<FileText class="mb-4 size-10 text-muted-foreground" />
 		<h1 class="text-xl font-semibold">Data perawatan tidak ditemukan</h1>
-		<p class="mt-1 text-sm text-muted-foreground">ID pekerjaan tidak tersedia dalam data mock.</p>
+		<p class="mt-1 text-sm text-muted-foreground">Pekerjaan perawatan tidak ditemukan.</p>
 		<Button href={resolve('/(app)/perawatan')} class="mt-5"><ArrowLeft />Kembali ke daftar</Button>
 	</div>
 {/if}

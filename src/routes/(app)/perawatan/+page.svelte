@@ -195,7 +195,7 @@
 					<p class="mt-1 text-sm text-muted-foreground">Ubah pencarian atau filter.</p>
 				</div>{/if}
 		</Card.Content><Card.Footer class="justify-between border-t text-sm text-muted-foreground">
-			<span>{filtered.length} pekerjaan perawatan</span><span>Data mock frontend</span>
+			<span>{filtered.length} pekerjaan perawatan</span>
 		</Card.Footer>
 	</Card.Root>
 </div>
