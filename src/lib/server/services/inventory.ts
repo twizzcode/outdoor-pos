@@ -84,7 +84,11 @@ async function categoryId(name: string, tx: Parameters<Parameters<typeof db.tran
 	return row.id;
 }
 
-export async function createProduct(input: ProductInput, actorId: string | null) {
+export async function createProduct(
+	input: ProductInput,
+	actorId: string | null,
+	photoKey?: string
+) {
 	validateVariants(input.variants);
 	if (input.trackingMode === 'unit' && !input.units.length)
 		throw new InventoryError('Minimal satu unit wajib diisi');
@@ -98,6 +102,7 @@ export async function createProduct(input: ProductInput, actorId: string | null)
 				brand: input.brand.trim() || null,
 				description: input.description.trim() || null,
 				icon: input.icon || 'box',
+				photoKey,
 				trackingMode: input.trackingMode
 			})
 			.returning();
@@ -330,6 +335,7 @@ export async function listProducts(): Promise<InventoryProduct[]> {
 						: 'Tersedia',
 			variants: ownVariants,
 			icon: product.icon,
+			photoKey: product.photoKey,
 			brand: product.brand ?? undefined,
 			description: product.description ?? undefined
 		};

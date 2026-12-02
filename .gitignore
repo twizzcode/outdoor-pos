@@ -13,6 +13,7 @@ node_modules
 Thumbs.db
 
 # Env
+.neon
 .env
 .env.*
 !.env.example

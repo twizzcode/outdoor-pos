@@ -18,6 +18,7 @@ export type ProductVariant = {
 };
 
 export type InventoryProduct = {
+	photoKey?: string | null;
 	id: string;
 	name: string;
 	sku: string;

@@ -130,9 +130,17 @@
 				>
 					<ArrowLeft />
 				</Button>
-				<span class="flex size-16 shrink-0 items-center justify-center rounded-2xl bg-muted">
-					<Archive class="size-7" />
-				</span>
+				{#if data.photoUrl}
+					<img
+						src={data.photoUrl}
+						alt={`Foto ${product.name}`}
+						class="size-16 shrink-0 rounded-2xl object-cover"
+					/>
+				{:else}
+					<span class="flex size-16 shrink-0 items-center justify-center rounded-2xl bg-muted">
+						<Archive class="size-7" />
+					</span>
+				{/if}
 				<div class="min-w-0">
 					<div class="mb-2 flex flex-wrap items-center gap-2">
 						<h1 class="truncate text-2xl font-bold tracking-tight md:text-3xl">{product.name}</h1>

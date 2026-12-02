@@ -1,4 +1,5 @@
 import { error, fail, redirect } from '@sveltejs/kit';
+import { cdnFiles } from '#lib/server/product-photos.ts';
 import type { Actions, PageServerLoad } from './$types';
 import {
 	adjustStock,
@@ -8,10 +9,14 @@ import {
 	updateUnit
 } from '#lib/server/services/inventory.ts';
 
-export const load: PageServerLoad = async ({ params }) => {
+export const load: PageServerLoad = async ({ locals, params }) => {
+	if (!locals.user) redirect(303, '/login');
 	const product = await getProduct(params.id);
 	if (!product) error(404, 'Produk tidak ditemukan');
-	return { product };
+	const photoUrl = product.photoKey
+		? await cdnFiles().url(product.photoKey, { expiresIn: 900 })
+		: null;
+	return { product, photoUrl };
 };
 export const actions: Actions = {
 	adjust: async ({ request, locals }) => {
