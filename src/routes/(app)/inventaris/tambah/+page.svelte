@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { deserialize } from '$app/forms';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import {
@@ -59,6 +60,8 @@
 	let trackingMode = $state<TrackingMode>('quantity');
 	let hasVariants = $state(false);
 	let imagePreview = $state('');
+	let photo: File | undefined;
+	let saving = $state(false);
 	let attributes = $state<AttributeDraft[]>([{ name: 'Ukuran', valuesText: '39, 40, 41' }]);
 	let variants = $state<VariantDraft[]>([
 		{
@@ -87,7 +90,13 @@
 	function handleImage(event: Event) {
 		const file = (event.currentTarget as HTMLInputElement).files?.[0];
 		if (!file) return;
+		if (file.size > 3 * 1024 * 1024 || file.size === 0) {
+			(event.currentTarget as HTMLInputElement).value = '';
+			toast.error('Foto harus berukuran maksimal 3 MB');
+			return;
+		}
 		if (imagePreview) URL.revokeObjectURL(imagePreview);
+		photo = file;
 		imagePreview = URL.createObjectURL(file);
 	}
 
@@ -180,7 +189,7 @@
 	}
 
 	async function save() {
-		if (!validateCurrentStep()) return;
+		if (saving || !validateCurrentStep()) return;
 		const body = new FormData();
 		body.set(
 			'product',
@@ -199,11 +208,33 @@
 				units
 			})
 		);
-		const response = await fetch('', { method: 'POST', body });
-		if (!response.ok) return toast.error('Barang gagal disimpan');
-		submitted = true;
-		toast.success('Barang berhasil disimpan');
-		await goto(resolve('/(app)/inventaris'));
+		if (photo) body.set('photo', photo);
+		saving = true;
+		try {
+			const response = await fetch('', {
+				method: 'POST',
+				body,
+				headers: { accept: 'application/json', 'x-sveltekit-action': 'true' }
+			});
+			const result = await deserialize<Record<string, never>, { message: string }>(
+				await response.text()
+			);
+			if (result.type !== 'redirect') {
+				toast.error(
+					result.type === 'failure'
+						? (result.data?.message ?? 'Barang gagal disimpan')
+						: 'Barang gagal disimpan'
+				);
+				return;
+			}
+			submitted = true;
+			toast.success('Barang berhasil disimpan');
+			await goto(resolve('/(app)/inventaris'));
+		} catch {
+			toast.error('Barang gagal disimpan. Periksa koneksi lalu coba lagi.');
+		} finally {
+			saving = false;
+		}
 	}
 
 	function beforeUnload(event: BeforeUnloadEvent) {
@@ -290,13 +321,13 @@
 								>
 									Pilih foto
 								</span><span class="mt-1 px-3 text-[11px] text-muted-foreground">
-									PNG atau JPG
+									PNG, JPG, atau WebP · maks. 3 MB
 								</span>{/if}
 						</label>
 						<input
 							id="photo"
 							type="file"
-							accept="image/png,image/jpeg"
+							accept="image/png,image/jpeg,image/webp"
 							class="sr-only"
 							onchange={handleImage}
 						/>
@@ -688,11 +719,9 @@
 						<Info class="size-4 shrink-0" />Data belum masuk database dan akan hilang setelah
 						halaman dimuat ulang.
 					</div>
-					<Button class="w-full" size="lg" onclick={save}><Check />Simpan barang</Button><Button
-						variant="outline"
-						class="w-full"
-						onclick={() => (step = 1)}
-					>
+					<Button class="w-full" size="lg" disabled={saving} onclick={save}>
+						<Check />Simpan barang
+					</Button><Button variant="outline" class="w-full" onclick={() => (step = 1)}>
 						Edit dari awal
 					</Button>
 				</Card.Content>

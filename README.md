@@ -35,6 +35,14 @@ Gunakan database Neon kosong atau database yang sudah memakai migrasi dari repo 
 
 Atur `DATABASE_URL`, `ORIGIN` (URL HTTPS aplikasi), dan `BETTER_AUTH_SECRET` di lingkungan deployment. Jalankan `bun run db:migrate` pada database target sebelum membuka aplikasi. `db:seed` juga membuat data contoh, jadi gunakan hanya untuk development atau staging. Pendaftaran publik ditutup; siapkan akun staf lewat provisioning terkontrol sebelum membuka production.
 
+## Foto inventaris
+
+Foto opsional saat tambah barang. PNG, JPEG, dan WebP hingga 3 MB dikonversi di server ke WebP (sisi terpanjang maksimal 1600 piksel). Neon menyimpan file di bucket privat `cdn`; PostgreSQL menyimpan key. Detail barang menampilkan foto dengan URL yang berlaku 15 menit.
+
+Jalankan `neon deploy` di branch Neon yang sudah ditautkan, lalu atur `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_ENDPOINT_URL_S3`, dan `AWS_REGION` di environment server Vercel untuk branch yang sama dengan `DATABASE_URL`. Jalankan `bun run db:migrate` sebelum deployment aplikasi. Jangan commit file env.
+
+Jalankan `bun scripts/smoke-cdn.ts` untuk tes konversi lokal atau tambahkan `--live` untuk upload, list, dan download file uji ke bucket `cdn`.
+
 ## Reset database development
 
 Reset menghapus schema `public` dan riwayat migrasi di schema `drizzle`. Perintah menolak berjalan saat `NODE_ENV=production` dan butuh konfirmasi eksplisit:

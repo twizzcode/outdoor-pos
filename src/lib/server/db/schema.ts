@@ -41,6 +41,7 @@ export const products = pgTable(
 		brand: text('brand'),
 		description: text('description'),
 		icon: text('icon').notNull().default('box'),
+		photoKey: text('photo_key'),
 		trackingMode: text('tracking_mode').notNull(),
 		archivedAt: timestamp('archived_at', { withTimezone: true }),
 		createdAt: createdAt(),
