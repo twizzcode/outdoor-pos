@@ -80,7 +80,7 @@
 		saving = true;
 		try {
 			const result = await postAction(action, body);
-			if (result.type === 'redirect') await goto(result.location, { invalidateAll: true });
+			if (result.type === 'redirect') await goto(result.location, { refreshAll: true });
 			else await invalidateAll();
 			return true;
 		} catch (error) {

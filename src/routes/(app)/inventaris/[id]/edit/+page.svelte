@@ -106,7 +106,7 @@
 			if (result.type !== 'redirect') throw new Error('Perubahan gagal disimpan');
 			submitted = true;
 			toast.success('Perubahan produk disimpan');
-			await goto(result.location, { invalidateAll: true });
+			await goto(result.location, { refreshAll: true });
 		} catch (cause) {
 			error = cause instanceof Error ? cause.message : 'Perubahan gagal disimpan';
 		} finally {

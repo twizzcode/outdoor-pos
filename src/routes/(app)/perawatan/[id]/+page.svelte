@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import {
@@ -27,10 +28,15 @@
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
-	let record = $derived(structuredClone(data.record));
+	// The form binds to nested fields, so this needs to stay deeply reactive state.
+	// eslint-disable-next-line svelte/prefer-writable-derived
+	let record = $state(untrack(() => structuredClone(data.record)));
 	let retireOpen = $state(false);
 	let saving = $state(false);
 	const closed = $derived(Boolean(data.record.completedAt));
+	$effect(() => {
+		record = structuredClone(data.record);
+	});
 	const damageLevels: DamageLevel[] = ['Ringan', 'Sedang', 'Berat'];
 
 	const timeline = $derived(
