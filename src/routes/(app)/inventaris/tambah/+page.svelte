@@ -238,7 +238,7 @@
 			if (result.type !== 'redirect') throw new Error('Barang gagal disimpan');
 			submitted = true;
 			toast.success('Barang berhasil disimpan');
-			await goto(result.location, { invalidateAll: true });
+			await goto(result.location, { refreshAll: true });
 		} catch (error) {
 			toast.error(error instanceof Error ? error.message : 'Barang gagal disimpan');
 		} finally {
