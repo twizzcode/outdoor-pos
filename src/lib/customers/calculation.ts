@@ -2,6 +2,10 @@ import { rentalTotal } from '#lib/transactions/calculation';
 import type { RentalTransaction } from '#lib/transactions/types';
 import type { CustomerMetrics } from './types';
 
+export function validCustomerPhone(phone: string) {
+	return /^\+?\d[\d -]*$/.test(phone) && phone.replace(/\D/g, '').length >= 8;
+}
+
 export function customerMetrics(
 	customerId: string,
 	transactions: RentalTransaction[]

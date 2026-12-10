@@ -5,6 +5,7 @@ import {
 	createCustomer,
 	getCustomer,
 	getCustomerMetrics,
+	getCustomerTransactions,
 	setCustomerStatus,
 	updateCustomer
 } from './customers';
@@ -12,7 +13,7 @@ import {
 const suffix = crypto.randomUUID().slice(0, 8);
 const input = {
 	name: 'Pelanggan Test',
-	phone: '08123456789',
+	phone: '+62 812-3456-7890',
 	email: '',
 	address: 'Yogyakarta',
 	identityNumber: `ID-${suffix}`,
@@ -23,8 +24,16 @@ const input = {
 const created = await createCustomer(input, null);
 assert.match(created.code, /^CUS-/);
 assert.equal((await getCustomer(created.id))?.name, input.name);
-await assert.rejects(createCustomer({ ...input, name: 'Duplikat' }, null));
+await assert.rejects(createCustomer({ ...input, name: 'Duplikat' }, null), {
+	message: 'Nomor identitas sudah digunakan',
+	status: 409
+});
 await assert.rejects(createCustomer({ ...input, identityNumber: '', phone: '' }, null));
+await assert.rejects(createCustomer({ ...input, name: null! }, null), /Data pelanggan tidak valid/);
+await assert.rejects(
+	setCustomerStatus(created.id, 'Invalid' as never, null),
+	/Status pelanggan tidak valid/
+);
 await updateCustomer(created.id, { ...input, name: 'Pelanggan Edit', identityNumber: '' }, null);
 assert.equal((await getCustomer(created.id))?.identityNumber, '');
 await setCustomerStatus(created.id, 'Diblokir', null);
@@ -77,6 +86,8 @@ await db.insert(payments).values({
 	method: 'Tunai',
 	kind: 'deposit'
 });
+const history = await getCustomerTransactions(created.id);
+assert.equal(history.find(({ id }) => id === transactions[0].id)?.paymentStatus, 'Belum dibayar');
 assert.deepEqual(await getCustomerMetrics(created.id), {
 	totalTransactions: 2,
 	activeRentals: 1,

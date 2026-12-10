@@ -1,7 +1,8 @@
-import { desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import { db } from '../db';
 import { customers, payments, rentalItems, rentalTransactions } from '../db/schema';
 import type { Customer, CustomerMetrics, CustomerStatus } from '#lib/customers/types';
+import { validCustomerPhone } from '#lib/customers/calculation';
 
 export type CustomerInput = Omit<Customer, 'id' | 'code' | 'joinedAt'>;
 export class CustomerError extends Error {
@@ -12,13 +13,35 @@ export class CustomerError extends Error {
 		super(message);
 	}
 }
+function duplicateIdentity(error: unknown) {
+	const pg = error as { cause?: { constraint_name?: string }; constraint_name?: string } | null;
+	return (pg?.cause?.constraint_name ?? pg?.constraint_name) === 'customers_identity_number_unique';
+}
+
+function assertStatus(status: CustomerStatus) {
+	if (status !== 'Aktif' && status !== 'Diblokir')
+		throw new CustomerError('Status pelanggan tidak valid');
+}
+
 function normalize(input: CustomerInput) {
+	if (
+		!input ||
+		typeof input.name !== 'string' ||
+		typeof input.phone !== 'string' ||
+		typeof input.address !== 'string' ||
+		typeof input.email !== 'string' ||
+		typeof input.identityNumber !== 'string' ||
+		typeof input.emergencyContact !== 'string' ||
+		typeof input.notes !== 'string'
+	)
+		throw new CustomerError('Data pelanggan tidak valid');
+	assertStatus(input.status);
 	const name = input.name.trim();
 	const phone = input.phone.trim();
 	const address = input.address.trim();
 	if (!name || !phone || !address)
 		throw new CustomerError('Nama, nomor telepon, dan alamat wajib diisi');
-	if (!/^\d[\d -]{7,}$/.test(phone)) throw new CustomerError('Nomor telepon minimal delapan digit');
+	if (!validCustomerPhone(phone)) throw new CustomerError('Nomor telepon minimal delapan digit');
 	if (input.email && !input.email.includes('@'))
 		throw new CustomerError('Format email tidak valid');
 	return {
@@ -68,8 +91,7 @@ export async function createCustomer(input: CustomerInput, _actorId: string | nu
 			.returning();
 		return view(row);
 	} catch (error) {
-		if (error instanceof Error && error.message.includes('unique'))
-			throw new CustomerError('Nomor identitas sudah digunakan', 409);
+		if (duplicateIdentity(error)) throw new CustomerError('Nomor identitas sudah digunakan', 409);
 		throw error;
 	}
 }
@@ -84,16 +106,25 @@ export async function updateCustomer(id: string, input: CustomerInput, _actorId:
 		return view(row);
 	} catch (error) {
 		if (error instanceof CustomerError) throw error;
-		if (error instanceof Error && error.message.includes('unique'))
-			throw new CustomerError('Nomor identitas sudah digunakan', 409);
+		if (duplicateIdentity(error)) throw new CustomerError('Nomor identitas sudah digunakan', 409);
 		throw error;
 	}
 }
+export async function setCustomerNotes(id: string, notes: string) {
+	const [row] = await db
+		.update(customers)
+		.set({ notes: notes.trim(), updatedAt: new Date() })
+		.where(eq(customers.id, id))
+		.returning({ id: customers.id });
+	if (!row) throw new CustomerError('Pelanggan tidak ditemukan', 404);
+}
+
 export async function setCustomerStatus(
 	id: string,
 	status: CustomerStatus,
 	_actorId: string | null
 ) {
+	assertStatus(status);
 	const [row] = await db.update(customers).set({ status }).where(eq(customers.id, id)).returning();
 	if (!row) throw new CustomerError('Pelanggan tidak ditemukan', 404);
 	return view(row);
@@ -153,7 +184,7 @@ export async function getCustomerTransactions(customerId: string) {
 			const [payment] = await db
 				.select({ total: sql<number>`coalesce(sum(${payments.amount}), 0)::int` })
 				.from(payments)
-				.where(eq(payments.transactionId, transaction.id));
+				.where(and(eq(payments.transactionId, transaction.id), eq(payments.kind, 'rental')));
 			const days =
 				Math.floor(
 					(Date.parse(transaction.returnDate) - Date.parse(transaction.startDate)) / 86_400_000
