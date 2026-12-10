@@ -7,6 +7,7 @@ export type RevenuePoint = {
 };
 
 export type ProductPerformance = {
+	id: string;
 	name: string;
 	category: string;
 	rentals: number;

@@ -3,7 +3,9 @@ export function safeRedirect(value: FormDataEntryValue | string | null, fallback
 		return fallback;
 	try {
 		const url = new URL(value, 'http://local');
-		return url.origin === 'http://local' && !url.pathname.includes('\\')
+		return url.origin === 'http://local' &&
+			!url.pathname.startsWith('//') &&
+			!url.pathname.includes('\\')
 			? url.pathname + url.search
 			: fallback;
 	} catch {

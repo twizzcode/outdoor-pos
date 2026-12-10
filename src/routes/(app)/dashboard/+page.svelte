@@ -66,7 +66,8 @@
 		weekday: 'long',
 		day: 'numeric',
 		month: 'long',
-		year: 'numeric'
+		year: 'numeric',
+		timeZone: 'Asia/Jakarta'
 	}).format(new Date());
 </script>
 
@@ -141,6 +142,8 @@
 							</div>
 							<span class="shrink-0 text-xs text-muted-foreground">{activity.time}</span>
 						</div>
+					{:else}
+						<p class="text-sm text-muted-foreground">Belum ada aktivitas.</p>
 					{/each}
 				</div>
 			</Card.Content>
@@ -165,13 +168,17 @@
 							<TriangleAlert class="size-5" />
 						</span>
 						<div class="min-w-0 flex-1">
-							<p class="truncate text-sm font-medium">{product.name}</p>
+							<p class="truncate text-sm font-medium">
+								<a href={`/inventaris/${product.id}`} class="hover:underline">{product.name}</a>
+							</p>
 							<p class="text-xs text-muted-foreground">
 								{product.available} tersedia dari {product.stock} unit
 							</p>
 						</div>
 						<StatusBadge status={product.status} />
 					</div>
+				{:else}
+					<p class="text-sm text-muted-foreground">Tidak ada stok yang perlu perhatian.</p>
 				{/each}
 			</Card.Content>
 		</Card.Root>

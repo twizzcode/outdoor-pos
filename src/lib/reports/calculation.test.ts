@@ -4,7 +4,9 @@ import { reportSummary } from './calculation';
 assert.deepEqual(
 	reportSummary({
 		revenue: [{ label: 'Sen', revenue: 300_000, transactions: 2 }],
-		products: [{ name: 'Tenda', category: 'Tenda', rentals: 2, revenue: 300_000, utilization: 75 }],
+		products: [
+			{ id: '1', name: 'Tenda', category: 'Tenda', rentals: 2, revenue: 300_000, utilization: 75 }
+		],
 		status: [],
 		maintenance: [{ label: 'Perbaikan', cost: 50_000 }]
 	}),
