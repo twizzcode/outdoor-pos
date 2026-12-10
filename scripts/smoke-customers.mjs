@@ -47,6 +47,12 @@ async function smoke() {
 		await button('Buka blokir').click();
 		await button('Konfirmasi').click();
 		await button('Blokir').waitFor();
+		await page.getByRole('link', { name: 'Buat penyewaan', exact: true }).first().click();
+		await page.waitForURL('**/transaksi/baru?customerId=*');
+		assert.equal(
+			await page.locator('#customer').inputValue(),
+			new URL(detail).pathname.split('/').pop()
+		);
 		assert.deepEqual(errors, []);
 		console.log('Chromium: tambah, edit, catatan, blokir dan buka blokir pelanggan lulus.');
 	} finally {
