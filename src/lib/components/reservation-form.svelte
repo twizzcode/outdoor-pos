@@ -27,33 +27,33 @@
 		reservations: Reservation[];
 		transactions: AvailabilityTransaction[];
 		cancelHref: string;
-		onSave: (value: Reservation) => void | Promise<void>;
+		onSave: (value: Reservation) => Promise<boolean>;
 	} = $props();
 
-	const original = untrack(() => reservation);
-	let form = $state<Reservation>(
-		original
-			? structuredClone(original)
-			: {
-					id: `res-${Date.now()}`,
-					code: `RSV-261119-${String(Date.now()).slice(-3)}`,
-					customerId: '',
-					customerName: '',
-					customerPhone: '',
-					startDate: '2026-11-20',
-					returnDate: '2026-11-22',
-					pickupTime: '08:00',
-					status: 'Draft',
-					items: [],
-					deposit: 100_000,
-					notes: '',
-					createdAt: '19 Nov 2026, 09.00'
-				}
-	);
+	const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' });
+	const original =
+		untrack(() => reservation) ??
+		({
+			id: '',
+			code: '',
+			customerId: '',
+			customerName: '',
+			customerPhone: '',
+			startDate: date.format(new Date()),
+			returnDate: date.format(Date.now() + 2 * 86_400_000),
+			pickupTime: '08:00',
+			status: 'Draft',
+			items: [],
+			deposit: 100_000,
+			notes: '',
+			createdAt: ''
+		} satisfies Reservation);
+	let form = $state<Reservation>($state.snapshot(original));
 	let search = $state('');
 	let category = $state('Semua kategori');
 	let error = $state('');
 	let submitted = $state(false);
+	let pending = $state(false);
 	const statuses: ReservationStatus[] = ['Draft', 'Dikonfirmasi', 'Siap diambil'];
 	const categories = $derived([
 		'Semua kategori',
@@ -111,17 +111,25 @@
 
 	async function save() {
 		error = '';
+		if (pending) return;
 		if (!customer) return (error = 'Pilih pelanggan aktif.');
 		if (!form.startDate || !form.returnDate || form.startDate > form.returnDate)
 			return (error = 'Periode reservasi tidak valid.');
+		if (!form.pickupTime) return (error = 'Jam pengambilan wajib diisi.');
+		if (!Number.isInteger(form.deposit) || form.deposit < 0 || form.deposit > 2_147_483_647)
+			return (error = 'Deposit tidak valid.');
 		if (!form.items.length) return (error = 'Tambahkan minimal satu barang.');
 		const unavailable = form.items.find((item) => item.quantity > available(item.variantId));
 		if (unavailable)
 			return (error = `${unavailable.productName} melebihi stok tersedia pada periode ini.`);
 		form.customerName = customer.name;
 		form.customerPhone = customer.phone;
-		submitted = true;
-		await onSave(structuredClone(form));
+		pending = true;
+		try {
+			submitted = await onSave($state.snapshot(form));
+		} finally {
+			pending = false;
+		}
 	}
 
 	function beforeUnload(event: BeforeUnloadEvent) {
@@ -339,6 +347,7 @@
 			</Card.Root>
 			<div class="grid grid-cols-2 gap-2">
 				<Button href={cancelHref} variant="outline"><ArrowLeft />Batal</Button><Button
+					disabled={pending}
 					onclick={save}
 				>
 					<Check />{reservation ? 'Simpan' : 'Buat reservasi'}

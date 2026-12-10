@@ -7,7 +7,8 @@ import {
 	products,
 	productVariants
 } from '../db/schema';
-import type { MaintenanceRecord, MaintenanceStatus } from '#lib/maintenance/types';
+import type { DamageLevel, MaintenanceRecord, MaintenanceStatus } from '#lib/maintenance/types';
+import { integer, uuid } from './inventory';
 
 export type MaintenanceInput = {
 	id: string;
@@ -18,6 +19,7 @@ export type MaintenanceInput = {
 	actualCost: number;
 	actions: string;
 	notes: string;
+	damageLevel?: DamageLevel;
 };
 export class MaintenanceError extends Error {
 	constructor(
@@ -29,13 +31,10 @@ export class MaintenanceError extends Error {
 }
 function normalize(input: MaintenanceInput) {
 	if (!input.issue.trim()) throw new MaintenanceError('Masalah wajib diisi');
-	if (
-		!Number.isInteger(input.estimatedCost) ||
-		input.estimatedCost < 0 ||
-		!Number.isInteger(input.actualCost) ||
-		input.actualCost < 0
-	)
-		throw new MaintenanceError('Biaya tidak boleh negatif');
+	if (!integer(input.estimatedCost) || !integer(input.actualCost))
+		throw new MaintenanceError('Biaya harus bilangan bulat tidak negatif');
+	if (input.damageLevel !== undefined && !['Ringan', 'Sedang', 'Berat'].includes(input.damageLevel))
+		throw new MaintenanceError('Tingkat kerusakan tidak valid');
 	return {
 		issue: input.issue.trim(),
 		location: input.location.trim(),
@@ -43,7 +42,8 @@ function normalize(input: MaintenanceInput) {
 		estimatedCost: input.estimatedCost,
 		actualCost: input.actualCost,
 		actions: input.actions.trim(),
-		notes: input.notes.trim()
+		notes: input.notes.trim(),
+		damageLevel: input.damageLevel
 	};
 }
 function view(
@@ -94,10 +94,12 @@ export async function listMaintenance() {
 	);
 }
 export async function getMaintenance(id: string) {
+	if (!uuid(id)) return undefined;
 	const [row] = await query().where(eq(maintenanceRecords.id, id));
 	return row ? view({ ...row.record, ...row }) : undefined;
 }
 export async function updateMaintenance(input: MaintenanceInput, _actorId: string | null) {
+	if (!uuid(input.id)) throw new MaintenanceError('Perawatan tidak ditemukan', 404);
 	const [row] = await db
 		.update(maintenanceRecords)
 		.set(normalize(input))
@@ -114,15 +116,19 @@ const transitions: Record<string, MaintenanceStatus[]> = {
 export async function transitionMaintenance(
 	id: string,
 	target: MaintenanceStatus,
-	actorId: string | null
+	actorId: string | null,
+	draft?: MaintenanceInput
 ) {
+	if (!uuid(id)) throw new MaintenanceError('Perawatan tidak ditemukan', 404);
+	const changes = draft ? normalize(draft) : undefined;
 	return db.transaction(async (tx) => {
-		const [record] = await tx
+		const [stored] = await tx
 			.select()
 			.from(maintenanceRecords)
 			.where(eq(maintenanceRecords.id, id))
 			.for('update');
-		if (!record) throw new MaintenanceError('Perawatan tidak ditemukan', 404);
+		if (!stored) throw new MaintenanceError('Perawatan tidak ditemukan', 404);
+		const record = { ...stored, ...changes };
 		if (!transitions[record.status]?.includes(target))
 			throw new MaintenanceError('Perubahan status tidak valid', 409);
 		if (target === 'Selesai' || target === 'Tidak dapat diperbaiki') {
@@ -139,14 +145,19 @@ export async function transitionMaintenance(
 				.where(eq(productVariants.id, record.variantId))
 				.for('update');
 			if (record.unitId) {
-				await tx
+				const [unit] = await tx
 					.select()
 					.from(inventoryUnits)
 					.where(eq(inventoryUnits.id, record.unitId))
 					.for('update');
+				if (!unit || unit.archivedAt) throw new MaintenanceError('Unit sudah tidak aktif', 409);
 				await tx
 					.update(inventoryUnits)
-					.set(target === 'Selesai' ? { condition: 'Baik' } : { condition: 'Rusak' })
+					.set(
+						target === 'Selesai'
+							? { condition: 'Baik', location: record.location }
+							: { condition: 'Rusak' }
+					)
 					.where(eq(inventoryUnits.id, record.unitId));
 			} else if (target === 'Selesai')
 				await tx.insert(inventoryMovements).values({
@@ -161,10 +172,10 @@ export async function transitionMaintenance(
 		const [updated] = await tx
 			.update(maintenanceRecords)
 			.set({
+				...changes,
 				status: target,
 				startedAt: target === 'Sedang dikerjakan' ? (record.startedAt ?? now) : record.startedAt,
-				completedAt: ['Selesai', 'Tidak dapat diperbaiki'].includes(target) ? now : null,
-				createdBy: actorId
+				completedAt: ['Selesai', 'Tidak dapat diperbaiki'].includes(target) ? now : null
 			})
 			.where(eq(maintenanceRecords.id, id))
 			.returning();

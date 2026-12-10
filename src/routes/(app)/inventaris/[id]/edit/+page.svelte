@@ -11,6 +11,7 @@
 	import * as Card from '#lib/components/ui/card';
 	import type { PageProps } from './$types';
 	import { rupiah } from '#lib/inventory/format';
+	import { postAction } from '#lib/inventory/post-action';
 
 	let { data }: PageProps = $props();
 	function initialProduct() {
@@ -26,6 +27,15 @@
 	let variants = $state(original ? structuredClone(original.variants) : []);
 	let submitted = $state(false);
 	let error = $state('');
+	let saving = $state(false);
+	let photo = $state<File>();
+	let photoPreview = $state('');
+	$effect(() => {
+		if (!photo) return;
+		const url = URL.createObjectURL(photo);
+		photoPreview = url;
+		return () => URL.revokeObjectURL(url);
+	});
 
 	const categories = [
 		'Tenda',
@@ -43,7 +53,7 @@
 
 	function addVariant() {
 		variants.push({
-			id: `new-${Date.now()}`,
+			id: `new-${crypto.randomUUID()}`,
 			name: 'Varian baru',
 			sku: `${sku}-${String(variants.length + 1).padStart(2, '0')}`,
 			packagePrice: 0,
@@ -54,6 +64,7 @@
 	}
 
 	async function save() {
+		if (saving) return;
 		error = '';
 		if (!name.trim() || !sku.trim() || !category) {
 			error = 'Nama produk, SKU, dan kategori wajib diisi.';
@@ -61,9 +72,15 @@
 		}
 		if (
 			!variants.length ||
-			variants.some((variant) => variant.packagePrice <= 0 || variant.extraDailyPrice <= 0)
+			variants.some(
+				(variant) =>
+					!Number.isInteger(variant.packagePrice) ||
+					variant.packagePrice < 0 ||
+					!Number.isInteger(variant.extraDailyPrice) ||
+					variant.extraDailyPrice < 0
+			)
 		) {
-			error = 'Minimal satu varian dengan harga paket dan biaya tambahan lebih dari nol.';
+			error = 'Minimal satu varian dengan harga berupa bilangan bulat tidak negatif.';
 			return;
 		}
 		const body = new FormData();
@@ -71,27 +88,43 @@
 			'product',
 			JSON.stringify({
 				name,
+				sku,
 				category,
 				brand,
 				description,
 				variants: variants.map((variant) => ({
 					...variant,
+					id: variant.id.startsWith('new-') ? undefined : variant.id,
 					lowStockThreshold: variant.lowStockThreshold ?? 2
 				}))
 			})
 		);
-		const response = await fetch('', { method: 'POST', body });
-		if (!response.ok) return toast.error('Perubahan gagal disimpan');
-		submitted = true;
-		toast.success('Perubahan produk disimpan');
-		await goto(detailRoute());
+		if (photo) body.set('photo', photo);
+		saving = true;
+		try {
+			const result = await postAction('', body);
+			if (result.type !== 'redirect') throw new Error('Perubahan gagal disimpan');
+			submitted = true;
+			toast.success('Perubahan produk disimpan');
+			await goto(result.location, { invalidateAll: true });
+		} catch (cause) {
+			error = cause instanceof Error ? cause.message : 'Perubahan gagal disimpan';
+		} finally {
+			saving = false;
+		}
 	}
 
 	function beforeUnload(event: BeforeUnloadEvent) {
 		if (
 			!submitted &&
 			original &&
-			(name !== original.name || sku !== original.sku || description !== original.description)
+			(name !== original.name ||
+				sku !== original.sku ||
+				category !== original.category ||
+				brand !== (original.brand ?? '') ||
+				description !== (original.description ?? '') ||
+				Boolean(photo) ||
+				JSON.stringify(variants) !== JSON.stringify(original.variants))
 		)
 			event.preventDefault();
 	}
@@ -116,7 +149,10 @@
 				</div>
 			</div>
 			<div class="flex gap-2">
-				<Button href={detailRoute()} variant="outline">Batal</Button><Button onclick={save}>
+				<Button href={detailRoute()} variant="outline">Batal</Button><Button
+					disabled={saving}
+					onclick={save}
+				>
 					<Save />Simpan perubahan
 				</Button>
 			</div>
@@ -137,6 +173,20 @@
 			</Card.Header>
 			<Card.Content class="grid gap-5 sm:grid-cols-2">
 				<div class="sm:col-span-2">
+					{#if photo ? photoPreview : data.photoUrl}<img
+							src={photo ? photoPreview : data.photoUrl}
+							alt="Foto produk"
+							class="mb-2 size-24 rounded-xl object-cover"
+						/>{/if}
+					<Label for="edit-photo" class="mb-2">Ganti foto (maksimal 3 MB)</Label>
+					<Input
+						id="edit-photo"
+						type="file"
+						accept="image/jpeg,image/png,image/webp"
+						onchange={(event) => (photo = event.currentTarget.files?.[0])}
+					/>
+				</div>
+				<div class="sm:col-span-2">
 					<Label for="edit-name" class="mb-2">Nama produk</Label><Input
 						id="edit-name"
 						bind:value={name}
@@ -154,6 +204,7 @@
 						bind:value={category}
 						class="h-9 w-full rounded-xl border bg-background px-3 text-sm"
 					>
+						{#if !categories.includes(original.category)}<option>{original.category}</option>{/if}
 						{#each categories as item (item)}<option>{item}</option>{/each}
 					</select>
 				</div>
@@ -228,7 +279,10 @@
 							size="icon"
 							aria-label={`Hapus ${variant.name}`}
 							onclick={() => variants.splice(index, 1)}
-							disabled={variants.length === 1}
+							disabled={!variant.id.startsWith('new-') || variants.length === 1}
+							title={variant.id.startsWith('new-')
+								? undefined
+								: 'Varian tersimpan dipertahankan untuk riwayat sewa'}
 						>
 							<Trash2 />
 						</Button>
@@ -262,6 +316,7 @@
 
 		<div class="flex items-center justify-between border-t pt-5">
 			<Button href={detailRoute()} variant="outline"><ArrowLeft />Batal</Button><Button
+				disabled={saving}
 				onclick={save}
 			>
 				<Check />Simpan perubahan

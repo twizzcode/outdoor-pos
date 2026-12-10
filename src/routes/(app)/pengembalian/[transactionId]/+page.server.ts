@@ -36,8 +36,9 @@ export const actions: Actions = {
 					transactionId: params.transactionId,
 					actualReturnDate: String(data.get('actualReturnDate')),
 					manualFee: Number(data.get('manualFee')),
-					manualFeeReason: String(data.get('manualFeeReason')),
-					notes: String(data.get('notes'))
+					manualFeeReason: String(data.get('manualFeeReason') ?? ''),
+					notes: String(data.get('notes') ?? ''),
+					paymentMethod: String(data.get('paymentMethod') ?? '')
 				},
 				locals.user!.id
 			);

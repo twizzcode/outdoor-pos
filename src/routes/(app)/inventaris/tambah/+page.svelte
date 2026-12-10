@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { deserialize } from '$app/forms';
+	import { postAction } from '#lib/inventory/post-action';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import {
@@ -74,7 +74,11 @@
 			active: true
 		}
 	]);
-	let units = $state<InventoryUnit[]>([]);
+	let units = $state<(InventoryUnit & { variantSku: string })[]>([]);
+	let unitVariant = $state('');
+	$effect(() => {
+		if (activeVariants.length === 1) unitVariant = activeVariants[0].sku;
+	});
 	let unitPrefix = $state('UNIT-');
 	let unitCount = $state(1);
 	let location = $state('');
@@ -144,12 +148,24 @@
 	}
 
 	function generateUnits() {
-		const existing = new Set(units.map((unit) => unit.code));
-		const additions: InventoryUnit[] = [];
+		if (
+			!Number.isInteger(unitCount) ||
+			unitCount < 1 ||
+			unitCount > 100 ||
+			!location.trim() ||
+			!activeVariants.some((variant) => variant.sku === unitVariant)
+		) {
+			error = 'Pilih varian, isi lokasi dan jumlah 1–100.';
+			return;
+		}
+		error = '';
+		const existing = new Set(units.map((unit) => unit.code.trim()));
+		const additions: typeof units = [];
 		let sequence = 1;
 		while (additions.length < unitCount) {
-			const code = `${unitPrefix}${String(sequence).padStart(3, '0')}`;
-			if (!existing.has(code)) additions.push({ code, condition: 'Baik', location });
+			const code = `${unitPrefix.trim()}${String(sequence).padStart(3, '0')}`;
+			if (!existing.has(code))
+				additions.push({ code, condition: 'Baik', location, variantSku: unitVariant });
 			sequence++;
 		}
 		units.push(...additions);
@@ -173,11 +189,18 @@
 				return false;
 			}
 		}
-		if (step === 3 && totalStock <= 0) {
-			error =
-				trackingMode === 'unit'
-					? 'Tambahkan minimal satu kode unit.'
-					: 'Jumlah stok awal wajib lebih dari nol.';
+		if (
+			step >= 3 &&
+			trackingMode === 'unit' &&
+			(!units.length ||
+				units.some(
+					(unit) =>
+						!unit.code.trim() ||
+						!unit.location.trim() ||
+						!activeVariants.some((variant) => variant.sku === unit.variantSku)
+				))
+		) {
+			error = 'Isi kode, lokasi, dan varian untuk setiap unit.';
 			return false;
 		}
 		return true;
@@ -205,33 +228,19 @@
 					...variant,
 					lowStockThreshold: variant.minimumStock
 				})),
-				units
+				units: trackingMode === 'unit' ? units : []
 			})
 		);
 		if (photo) body.set('photo', photo);
 		saving = true;
 		try {
-			const response = await fetch('', {
-				method: 'POST',
-				body,
-				headers: { accept: 'application/json', 'x-sveltekit-action': 'true' }
-			});
-			const result = await deserialize<Record<string, never>, { message: string }>(
-				await response.text()
-			);
-			if (result.type !== 'redirect') {
-				toast.error(
-					result.type === 'failure'
-						? (result.data?.message ?? 'Barang gagal disimpan')
-						: 'Barang gagal disimpan'
-				);
-				return;
-			}
+			const result = await postAction('', body);
+			if (result.type !== 'redirect') throw new Error('Barang gagal disimpan');
 			submitted = true;
 			toast.success('Barang berhasil disimpan');
-			await goto(resolve('/(app)/inventaris'));
-		} catch {
-			toast.error('Barang gagal disimpan. Periksa koneksi lalu coba lagi.');
+			await goto(result.location, { invalidateAll: true });
+		} catch (error) {
+			toast.error(error instanceof Error ? error.message : 'Barang gagal disimpan');
 		} finally {
 			saving = false;
 		}
@@ -573,6 +582,19 @@
 						</div>
 					{/each}
 				{:else}
+					<div>
+						<Label for="new-unit-variant" class="mb-2">Varian unit</Label>
+						<select
+							id="new-unit-variant"
+							bind:value={unitVariant}
+							class="h-9 rounded-xl border bg-background px-3 text-sm"
+						>
+							<option value="" disabled>Pilih varian</option>
+							{#each activeVariants as variant (variant.sku)}<option value={variant.sku}>
+									{variant.name}
+								</option>{/each}
+						</select>
+					</div>
 					<div
 						class="grid gap-3 rounded-xl border bg-muted/30 p-4 sm:grid-cols-[1fr_120px_1fr_auto] sm:items-end"
 					>
@@ -604,8 +626,17 @@
 						<div class="space-y-2">
 							{#each units as unit, index (index)}
 								<div
-									class="grid gap-3 rounded-xl border p-3 sm:grid-cols-[1fr_180px_1fr_auto] sm:items-center"
+									class="grid gap-3 rounded-xl border p-3 sm:grid-cols-[1fr_1fr_1fr_1fr_auto] sm:items-center"
 								>
+									<select
+										bind:value={unit.variantSku}
+										aria-label={`Varian unit ${index + 1}`}
+										class="h-9 rounded-xl border bg-background px-3 text-sm"
+									>
+										{#each activeVariants as variant (variant.sku)}<option value={variant.sku}>
+												{variant.name}
+											</option>{/each}
+									</select>
 									<Input bind:value={unit.code} aria-label={`Kode unit ${index + 1}`} /><select
 										bind:value={unit.condition}
 										aria-label={`Kondisi unit ${index + 1}`}

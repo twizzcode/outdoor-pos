@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { invalidateAll } from '$app/navigation';
+	import { flushSync } from 'svelte';
+	import { postRentalAction } from '../rental-action';
 	import { resolve } from '$app/paths';
 	import {
 		ArrowLeft,
@@ -44,9 +46,34 @@
 		)
 	);
 	const rentalAmount = $derived(total - transaction.deposit);
-	const remaining = $derived(Math.max(0, rentalAmount - transaction.paid));
+	const rentalDue = $derived(Math.max(0, rentalAmount - transaction.paid));
+	const depositDue = $derived(Math.max(0, transaction.deposit - transaction.depositPaid));
+	const remaining = $derived(rentalDue + depositDue);
 	let paymentAmount = $state(0);
+	let paymentMethod = $state('Tunai');
+	let paymentKind = $state<'rental' | 'deposit'>('rental');
+	let pending = $state(false);
+	const payable = $derived(
+		transaction.status === 'Dibatalkan'
+			? 0
+			: paymentKind === 'deposit'
+				? transaction.status === 'Selesai'
+					? 0
+					: depositDue
+				: rentalDue
+	);
 	let assignments = $state<Record<string, string[]>>({});
+	$effect(() => {
+		assignments = Object.fromEntries(
+			data.transaction.items.map((item) => [
+				item.variantId,
+				data.units
+					.filter((unit) => unit.variantId === item.variantId && item.unitCodes.includes(unit.code))
+					.map((unit) => unit.id)
+			])
+		);
+		paymentKind = rentalDue || transaction.status === 'Selesai' ? 'rental' : 'deposit';
+	});
 
 	const timeline = $derived([
 		{ label: 'Transaksi dibuat', detail: transaction.createdAt, done: true },
@@ -79,15 +106,21 @@
 	]);
 
 	async function post(action: string, values: Record<string, string>) {
+		if (pending) return false;
 		const body = new FormData();
 		for (const [key, value] of Object.entries(values)) body.set(key, value);
-		const response = await fetch(`?/${action}`, { method: 'POST', body });
-		if (!response.ok) {
-			toast.error('Perubahan gagal disimpan');
-			return false;
+		pending = true;
+		try {
+			const result = await postRentalAction(`?/${action}`, body, 'Perubahan gagal disimpan');
+			if (result.type === 'failure') {
+				toast.error(result.message);
+				return false;
+			}
+			await invalidateAll();
+			return true;
+		} finally {
+			pending = false;
 		}
-		await invalidateAll();
-		return true;
 	}
 
 	async function changeStatus() {
@@ -102,9 +135,19 @@
 	}
 
 	async function pay() {
-		if (await post('payment', { amount: String(paymentAmount), method: 'Tunai', kind: 'rental' })) {
+		if (!Number.isInteger(paymentAmount) || paymentAmount < 1 || paymentAmount > payable)
+			return toast.error('Jumlah pembayaran tidak valid');
+		if (
+			await post('payment', {
+				amount: String(paymentAmount),
+				method: paymentMethod,
+				kind: paymentKind
+			})
+		) {
+			flushSync(() => {
+				paymentAmount = 0;
+			});
 			toast.success('Pembayaran dicatat');
-			paymentAmount = 0;
 		}
 	}
 
@@ -162,7 +205,7 @@
 				{/if}
 				<Button
 					variant="outline"
-					disabled={!['Reservasi', 'Siap diambil'].includes(transaction.status)}
+					disabled={pending || !['Reservasi', 'Siap diambil'].includes(transaction.status)}
 					onclick={changeStatus}
 				>
 					<PackageCheck />Ubah status
@@ -252,7 +295,9 @@
 									</select>
 								</div>{/each}
 						</Card.Content><Card.Footer>
-							<Button class="w-full" onclick={saveUnits}>Simpan alokasi unit</Button>
+							<Button class="w-full" disabled={pending} onclick={saveUnits}>
+								Simpan alokasi unit
+							</Button>
 						</Card.Footer>
 					</Card.Root>{/if}
 
@@ -286,7 +331,9 @@
 							<span>Total</span><span>{rupiah(total)}</span>
 						</div>
 						<div class="flex justify-between text-emerald-600">
-							<span>Sudah dibayar</span><span>-{rupiah(transaction.paid)}</span>
+							<span>Sudah dibayar</span><span>
+								-{rupiah(transaction.paid + transaction.depositPaid)}
+							</span>
 						</div>
 						<div class="flex justify-between rounded-xl bg-muted p-3 font-semibold">
 							<span>Sisa</span><span>{rupiah(remaining)}</span>
@@ -294,24 +341,42 @@
 						<div class="flex justify-between pt-1 text-muted-foreground">
 							<span>Metode</span><span>{transaction.paymentMethod}</span>
 						</div>
-					</Card.Content><Card.Footer class="grid gap-2 border-t">
-						{#if remaining}<input
+					</Card.Content>{#if transaction.status !== 'Dibatalkan' && (rentalDue || (depositDue && transaction.status !== 'Selesai'))}
+						<Card.Footer class="grid gap-2 border-t print:hidden">
+							<select
+								aria-label="Jenis pembayaran"
+								bind:value={paymentKind}
+								class="h-9 rounded-xl border bg-background px-3 text-sm"
+							>
+								<option value="rental" disabled={!rentalDue}>Sewa</option>
+								<option value="deposit" disabled={!depositDue || transaction.status === 'Selesai'}>
+									Deposit
+								</option>
+							</select>
+							<select
+								aria-label="Metode pembayaran"
+								bind:value={paymentMethod}
+								class="h-9 rounded-xl border bg-background px-3 text-sm"
+							>
+								<option>Tunai</option><option>Transfer</option><option>QRIS</option>
+							</select>
+							<input
+								aria-label="Jumlah pembayaran"
 								class="h-9 w-full rounded-xl border bg-background px-3 text-sm"
 								type="number"
 								min="1"
-								max={remaining}
+								max={payable}
 								bind:value={paymentAmount}
 								placeholder="Jumlah pembayaran"
-							/>{/if}
-						<Button
-							class="w-full print:hidden"
-							variant={remaining ? 'default' : 'outline'}
-							disabled={!remaining || paymentAmount < 1}
-							onclick={pay}
-						>
-							<Check />{remaining ? 'Catat pembayaran' : 'Sudah lunas'}
-						</Button>
-					</Card.Footer>
+							/>
+							<Button
+								class="w-full"
+								disabled={pending || !paymentAmount || paymentAmount < 1 || paymentAmount > payable}
+								onclick={pay}
+							>
+								<Check />Catat pembayaran
+							</Button>
+						</Card.Footer>{/if}
 				</Card.Root>
 
 				<Card.Root>

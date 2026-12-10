@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { deserialize } from '$app/forms';
+	import { postRentalAction } from '../../transaksi/rental-action';
 	import { invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import {
@@ -34,7 +34,9 @@
 		return data.record;
 	}
 	const transaction = initialRecord().transaction;
-	const summary = initialRecord();
+	const summary = $derived(data.record);
+	const initial = initialRecord();
+	const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(new Date());
 	const conditions: ReturnCondition[] = [
 		'Baik',
 		'Perlu dibersihkan',
@@ -42,25 +44,27 @@
 		'Rusak berat',
 		'Hilang'
 	];
-	let actualReturnDate = $state(summary.actualReturnDate ?? new Date().toISOString().slice(0, 10));
-	let manualFee = $state(summary.manualFee);
-	let manualFeeReason = $state(summary.manualFeeReason);
+	let actualReturnDate = $state(initial.actualReturnDate ?? today);
+	let manualFee = $state(initial.manualFee);
+	let manualFeeReason = $state(initial.manualFeeReason);
 	let paymentMethod = $state('Tunai');
-	let finalNotes = $state(summary.notes);
+	let finalNotes = $state(initial.notes);
 	let confirmationOpen = $state(false);
-	let completed = $state(summary.status === 'Selesai');
+	const completed = $derived(summary.status === 'Selesai');
+	let pending = $state(false);
 	let submitted = $state(false);
+	let dirtyRows = $state<Record<string, boolean>>({});
 
 	let inspections = $state<(ReturnInspection & { unitId?: string })[]>([
-		...summary.inspections,
+		...initial.inspections,
 		...transaction.items.flatMap((item): (ReturnInspection & { unitId?: string })[] => {
-			if (completed) return [];
+			if (initial.status === 'Selesai') return [];
 			if (item.unitCodes.length) {
-				return summary.units
+				return initial.units
 					.filter(
 						(unit) =>
 							unit.rentalItemId === item.id &&
-							!summary.inspections.some((row) => row.unitId === unit.id)
+							!initial.inspections.some((row) => row.unitId === unit.id)
 					)
 					.map((unit) => ({
 						id: `draft-${unit.id}`,
@@ -76,12 +80,12 @@
 						damageFee: 0,
 						lostFee: 0,
 						notes: '',
-						inspected: completed
+						inspected: false
 					}));
 			}
 			const remaining =
 				item.quantity -
-				summary.inspections
+				initial.inspections
 					.filter((row) => row.rentalItemId === item.id)
 					.reduce((total, row) => total + row.expectedQuantity, 0);
 			if (remaining <= 0) return [];
@@ -98,7 +102,7 @@
 					damageFee: 0,
 					lostFee: 0,
 					notes: '',
-					inspected: completed
+					inspected: false
 				}
 			];
 		})
@@ -123,9 +127,20 @@
 	);
 	const inspectedCount = $derived(inspections.filter((item) => item.inspected).length);
 	const maintenanceCount = $derived(
-		inspections.filter((item) =>
-			['Perlu dibersihkan', 'Rusak ringan', 'Rusak berat'].includes(item.condition)
-		).length
+		inspections.reduce(
+			(sum, item) =>
+				sum +
+				(['Perlu dibersihkan', 'Rusak ringan', 'Rusak berat'].includes(item.condition)
+					? Number(item.returnedQuantity) || 0
+					: 0),
+			0
+		)
+	);
+	const availableCount = $derived(
+		inspections.reduce(
+			(sum, item) => sum + (item.condition === 'Baik' ? Number(item.returnedQuantity) || 0 : 0),
+			0
+		)
 	);
 	const lostCount = $derived(inspections.reduce((sum, item) => sum + item.lostQuantity, 0));
 
@@ -138,11 +153,11 @@
 			inspection.lostQuantity = 0;
 			inspection.lostFee = 0;
 		}
-		if (inspection.condition === 'Baik' || inspection.condition === 'Perlu dibersihkan')
-			inspection.damageFee = 0;
+		if (!['Rusak ringan', 'Rusak berat'].includes(inspection.condition)) inspection.damageFee = 0;
 	}
 
 	async function markInspected(inspection: ReturnInspection & { unitId?: string }) {
+		if (pending) return;
 		const isDraft = inspection.id.startsWith('draft-');
 		const quantity =
 			inspection.condition === 'Hilang' ? inspection.lostQuantity : inspection.returnedQuantity;
@@ -176,60 +191,74 @@
 				}
 			])
 		);
-		const response = await fetch('?/inspect', { method: 'POST', body });
-		const result = deserialize<{ id: string }, { message: string }>(await response.text());
-		if (result.type !== 'success' || !result.data?.id) {
-			toast.error('Pemeriksaan gagal disimpan');
-			return;
-		}
-		const remaining = inspection.expectedQuantity - quantity;
-		if (remaining > 0)
-			inspections.push({
-				...inspection,
-				expectedQuantity: remaining,
-				returnedQuantity: remaining,
-				lostQuantity: 0,
-				condition: 'Baik',
-				damageFee: 0,
-				lostFee: 0,
-				notes: '',
-				inspected: false
+		pending = true;
+		try {
+			const result = await postRentalAction<{ id: string }>(
+				'?/inspect',
+				body,
+				'Pemeriksaan gagal disimpan'
+			);
+			if (result.type === 'failure') return toast.error(result.message);
+			if (result.type !== 'success' || !result.data?.id) return;
+			const remaining = inspection.expectedQuantity - quantity;
+			const draftId = inspection.id;
+			delete dirtyRows[draftId];
+			inspection.id = result.data.id;
+			inspection.expectedQuantity = quantity;
+			changeCondition(inspection);
+			inspection.inspected = true;
+			if (remaining > 0)
+				inspections.push({
+					...inspection,
+					id: draftId,
+					expectedQuantity: remaining,
+					returnedQuantity: remaining,
+					lostQuantity: 0,
+					condition: 'Baik',
+					damageFee: 0,
+					lostFee: 0,
+					notes: '',
+					inspected: false
+				});
+			toast.success('Pemeriksaan barang disimpan', {
+				description: inspection.unitCode ?? inspection.productName
 			});
-		inspection.id = result.data.id;
-		inspection.expectedQuantity = quantity;
-		changeCondition(inspection);
-		inspection.inspected = true;
-		toast.success('Pemeriksaan barang disimpan', {
-			description: inspection.unitCode ?? inspection.productName
-		});
+		} finally {
+			pending = false;
+		}
 	}
 
 	function reviewReturn() {
-		if (inspectedCount !== inspections.length)
-			return toast.error('Periksa seluruh barang sebelum menyelesaikan');
+		if (inspectedCount !== inspections.length || Object.keys(dirtyRows).length)
+			return toast.error('Simpan pemeriksaan seluruh barang sebelum menyelesaikan');
+		if (!actualReturnDate || actualReturnDate < transaction.startDate || actualReturnDate > today)
+			return toast.error('Tanggal pengembalian tidak valid');
+		if (!Number.isInteger(manualFee ?? 0) || manualFee < 0 || manualFee > 2_147_483_647)
+			return toast.error('Biaya manual tidak valid');
 		if (Number(manualFee) > 0 && !manualFeeReason.trim())
 			return toast.error('Alasan biaya manual wajib diisi');
 		confirmationOpen = true;
 	}
 
 	async function finishReturn() {
+		if (pending) return;
 		const body = new FormData();
 		body.set('actualReturnDate', actualReturnDate);
 		body.set('manualFee', String(Number(manualFee) || 0));
 		body.set('manualFeeReason', manualFeeReason);
 		body.set('notes', finalNotes);
-		const response = await fetch('?/finalize', { method: 'POST', body });
-		if (!response.ok) {
-			toast.error('Pengembalian gagal diselesaikan');
-			return;
+		body.set('paymentMethod', paymentMethod);
+		pending = true;
+		try {
+			const result = await postRentalAction('?/finalize', body, 'Pengembalian gagal diselesaikan');
+			if (result.type === 'failure') return toast.error(result.message);
+			await invalidateAll();
+			confirmationOpen = false;
+			submitted = true;
+			toast.success('Pengembalian berhasil diselesaikan');
+		} finally {
+			pending = false;
 		}
-		confirmationOpen = false;
-		completed = true;
-		submitted = true;
-		toast.success('Pengembalian berhasil diselesaikan', {
-			description: `RTN-${transaction.code.replace('RNT-', '')}`
-		});
-		await invalidateAll();
 	}
 
 	function printReceipt() {
@@ -238,7 +267,15 @@
 	}
 
 	function beforeUnload(event: BeforeUnloadEvent) {
-		if (!submitted && !completed && inspections.some((item) => item.inspected))
+		if (
+			!submitted &&
+			!completed &&
+			(Object.keys(dirtyRows).length ||
+				actualReturnDate !== (initial.actualReturnDate ?? today) ||
+				manualFee !== initial.manualFee ||
+				manualFeeReason !== initial.manualFeeReason ||
+				finalNotes !== initial.notes)
+		)
 			event.preventDefault();
 	}
 </script>
@@ -287,14 +324,13 @@
 				<div>
 					<p class="font-semibold">Pengembalian selesai</p>
 					<p>
-						RTN-{transaction.code.replace('RNT-', '')} · {summary.completedAt ??
-							'21 Nov 2026, 16.20'}
+						RTN-{transaction.code.replace('RNT-', '')} · {summary.completedAt}
 					</p>
 				</div>
 			</div>{/if}
 
 		<section class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-			{#each [{ label: 'Pelanggan', value: transaction.customerName, detail: transaction.customerPhone, icon: CircleUserRound }, { label: 'Jadwal kembali', value: transaction.returnDate, detail: `${transaction.items.reduce((sum, item) => sum + item.quantity, 0)} unit disewa`, icon: RotateCcw }, { label: 'Keterlambatan', value: `${daysLate} hari`, detail: daysLate ? rupiah(lateCharge) : 'Tepat waktu', icon: TriangleAlert }, { label: 'Deposit', value: rupiah(transaction.deposit), detail: completed ? 'Sudah diselesaikan' : 'Ditahan sementara', icon: Banknote }] as stat (stat.label)}
+			{#each [{ label: 'Pelanggan', value: transaction.customerName, detail: transaction.customerPhone, icon: CircleUserRound }, { label: 'Jadwal kembali', value: transaction.returnDate, detail: `${transaction.items.reduce((sum, item) => sum + item.quantity, 0)} unit disewa`, icon: RotateCcw }, { label: 'Keterlambatan', value: `${daysLate} hari`, detail: daysLate ? rupiah(lateCharge) : 'Tepat waktu', icon: TriangleAlert }, { label: 'Deposit', value: rupiah(summary.depositReceived), detail: completed ? 'Sudah diselesaikan' : 'Ditahan sementara', icon: Banknote }] as stat (stat.label)}
 				<Card.Root class="py-5">
 					<Card.Content class="flex items-start justify-between px-5">
 						<div class="min-w-0">
@@ -321,7 +357,11 @@
 						</Card.Description>
 					</Card.Header><Card.Content class="space-y-4">
 						{#each inspections as inspection, index (inspection.id)}
-							<article class="rounded-2xl border p-4 {inspection.inspected ? 'bg-muted/30' : ''}">
+							<fieldset
+								disabled={pending}
+								oninput={() => (dirtyRows[inspection.id] = true)}
+								class="rounded-2xl border p-4 {inspection.inspected ? 'bg-muted/30' : ''}"
+							>
 								<div class="mb-4 flex items-start justify-between gap-3">
 									<div class="flex items-start gap-3">
 										<span
@@ -365,7 +405,10 @@
 											min="0"
 											max={inspection.expectedQuantity}
 											bind:value={inspection.returnedQuantity}
-											disabled={completed || Boolean(inspection.unitCode)}
+											disabled={completed ||
+												Boolean(inspection.unitId) ||
+												!inspection.id.startsWith('draft-') ||
+												inspection.condition === 'Hilang'}
 										/>
 									</div>
 									<div>
@@ -375,7 +418,10 @@
 											min="0"
 											max={inspection.expectedQuantity}
 											bind:value={inspection.lostQuantity}
-											disabled={completed || Boolean(inspection.unitCode)}
+											disabled={completed ||
+												Boolean(inspection.unitId) ||
+												!inspection.id.startsWith('draft-') ||
+												inspection.condition !== 'Hilang'}
 										/>
 									</div>
 									<div>
@@ -426,7 +472,7 @@
 												: 'Simpan pemeriksaan'}
 										</Button>
 									</div>{/if}
-							</article>
+							</fieldset>
 						{/each}
 					</Card.Content>
 				</Card.Root>
@@ -443,6 +489,7 @@
 								id="actual-date"
 								type="date"
 								min={transaction.startDate}
+								max={today}
 								bind:value={actualReturnDate}
 							/>
 						</Card.Content>
@@ -479,7 +526,7 @@
 							<span>Total biaya</span><span>{rupiah(financials.charges)}</span>
 						</div>
 						<div class="flex justify-between text-muted-foreground">
-							<span>Deposit tersedia</span><span>{rupiah(transaction.deposit)}</span>
+							<span>Deposit tersedia</span><span>{rupiah(summary.depositReceived)}</span>
 						</div>
 						<div
 							class="flex justify-between rounded-xl bg-emerald-50 p-3 font-semibold text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300"
@@ -500,7 +547,7 @@
 					>
 						<div class="flex justify-between">
 							<span class="text-muted-foreground">Siap tersedia</span><strong>
-								{Math.max(0, inspections.length - maintenanceCount - lostCount)}
+								{availableCount}
 							</strong>
 						</div>
 						<div class="flex justify-between">
@@ -518,7 +565,7 @@
 						class="w-full"
 						size="lg"
 						onclick={reviewReturn}
-						disabled={!inspections.length}
+						disabled={pending || !inspections.length}
 					>
 						Tinjau dan selesaikan
 					</Button>{/if}
@@ -541,7 +588,7 @@
 			<div class="space-y-4">
 				<div class="grid grid-cols-3 gap-3 rounded-xl bg-muted p-4 text-center">
 					<div>
-						<p class="text-xl font-bold">{inspections.length - maintenanceCount - lostCount}</p>
+						<p class="text-xl font-bold">{availableCount}</p>
 						<p class="text-xs text-muted-foreground">Tersedia</p>
 					</div>
 					<div>
@@ -584,6 +631,7 @@
 			</div>
 			<Dialog.Footer>
 				<Button variant="outline" onclick={() => (confirmationOpen = false)}>Kembali</Button><Button
+					disabled={pending}
 					onclick={finishReturn}
 				>
 					<Check />Selesaikan pengembalian

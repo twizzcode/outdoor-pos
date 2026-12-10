@@ -15,6 +15,10 @@ import {
 import { lateDays, returnFinancials } from '#lib/returns/calculation';
 import type { ReturnCondition, ReturnInspection, ReturnStatus } from '#lib/returns/types';
 import { getTransaction, listTransactions } from './transactions';
+import { isPaymentMethod, isRentalDate, isRentalId, isRupiah } from './rental-input';
+
+const todayJakarta = () =>
+	new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(new Date());
 
 type InspectionInput = {
 	id?: string;
@@ -44,15 +48,23 @@ const conditions = new Set<ReturnCondition>([
 ]);
 function validateRow(row: InspectionInput) {
 	if (
+		!row ||
+		!isRentalId(row.rentalItemId) ||
+		(row.id !== undefined && !isRentalId(row.id)) ||
+		(row.unitId != null && !isRentalId(row.unitId)) ||
 		!conditions.has(row.condition) ||
-		!Number.isInteger(row.quantity) ||
+		!isRupiah(row.quantity) ||
 		row.quantity < 1 ||
-		!Number.isInteger(row.damageFee) ||
-		row.damageFee < 0 ||
-		!Number.isInteger(row.lostFee) ||
-		row.lostFee < 0
+		!isRupiah(row.damageFee) ||
+		!isRupiah(row.lostFee) ||
+		typeof row.notes !== 'string' ||
+		typeof row.inspected !== 'boolean' ||
+		(row.damageFee > 0 && !['Rusak ringan', 'Rusak berat'].includes(row.condition)) ||
+		(row.lostFee > 0 && row.condition !== 'Hilang')
 	)
 		throw new ReturnError('Baris pemeriksaan tidak valid');
+	if (row.inspected && row.condition !== 'Baik' && !row.notes.trim())
+		throw new ReturnError('Tambahkan catatan untuk kondisi bermasalah');
 	if (row.unitId && row.quantity !== 1)
 		throw new ReturnError('Pemeriksaan unit harus satu per baris');
 }
@@ -74,7 +86,8 @@ export async function saveInspections(
 	input: { transactionId: string; rows: InspectionInput[] },
 	_actorId: string | null
 ) {
-	if (!input.rows.length) throw new ReturnError('Minimal satu pemeriksaan wajib diisi');
+	if (!Array.isArray(input.rows) || !input.rows.length)
+		throw new ReturnError('Minimal satu pemeriksaan wajib diisi');
 	input.rows.forEach(validateRow);
 	return db.transaction(async (tx) => {
 		const [transaction] = await tx
@@ -158,13 +171,15 @@ export async function finalizeReturn(
 		manualFee: number;
 		manualFeeReason: string;
 		notes: string;
+		paymentMethod?: string;
 	},
 	actorId: string | null
 ) {
 	if (
-		!/^\d{4}-\d{2}-\d{2}$/.test(input.actualReturnDate) ||
-		!Number.isInteger(input.manualFee) ||
-		input.manualFee < 0
+		!isRentalDate(input.actualReturnDate) ||
+		input.actualReturnDate > todayJakarta() ||
+		!isRupiah(input.manualFee) ||
+		(input.paymentMethod !== undefined && !isPaymentMethod(input.paymentMethod))
 	)
 		throw new ReturnError('Data finalisasi tidak valid');
 	if (input.manualFee > 0 && !input.manualFeeReason.trim())
@@ -178,6 +193,8 @@ export async function finalizeReturn(
 		if (!transaction) throw new ReturnError('Transaksi tidak ditemukan', 404);
 		if (transaction.status !== 'Sedang disewa')
 			throw new ReturnError('Transaksi tidak dapat dikembalikan', 409);
+		if (input.actualReturnDate < transaction.startDate)
+			throw new ReturnError('Tanggal pengembalian mendahului tanggal mulai sewa');
 		const record = await ensureReturn(tx, input.transactionId);
 		const items = await tx
 			.select()
@@ -311,6 +328,8 @@ export async function finalizeReturn(
 			lost,
 			input.manualFee
 		);
+		if (!isRupiah(financials.depositRefund) || !isRupiah(financials.additionalPayment))
+			throw new ReturnError('Nilai penyelesaian melebihi batas');
 		if (financials.depositRefund > 0)
 			await tx.insert(payments).values({
 				transactionId: transaction.id,
@@ -324,7 +343,7 @@ export async function finalizeReturn(
 			await tx.insert(payments).values({
 				transactionId: transaction.id,
 				amount: financials.additionalPayment,
-				method: transaction.paymentMethod,
+				method: input.paymentMethod ?? transaction.paymentMethod,
 				kind: 'charge',
 				note: 'Biaya pengembalian',
 				actorId
@@ -351,7 +370,8 @@ export async function finalizeReturn(
 
 export async function getReturn(transactionId: string) {
 	const transaction = await getTransaction(transactionId);
-	if (!transaction) return undefined;
+	if (!transaction || !['Sedang disewa', 'Terlambat', 'Selesai'].includes(transaction.status))
+		return undefined;
 	const [record] = await db.select().from(returns).where(eq(returns.transactionId, transactionId));
 	const inspections = record
 		? await db
@@ -383,7 +403,7 @@ export async function getReturn(transactionId: string) {
 		units,
 		depositReceived: received.reduce((total, row) => total + row.amount, 0),
 		id: record?.id,
-		status: (record?.status ?? 'Menunggu') as ReturnStatus,
+		status: returnStatus(transaction.returnDate, record?.status, todayJakarta()),
 		actualReturnDate: record?.actualReturnDate ?? undefined,
 		manualFee: record?.manualFee ?? 0,
 		manualFeeReason: record?.manualFeeReason ?? '',
@@ -411,24 +431,24 @@ export async function getReturn(transactionId: string) {
 	};
 }
 
+function returnStatus(returnDate: string, status: string | undefined, today: string): ReturnStatus {
+	if (status === 'Selesai') return 'Selesai';
+	if (returnDate < today) return 'Terlambat';
+	return returnDate === today ? 'Jatuh tempo' : 'Menunggu';
+}
+
 export async function listReturns() {
 	const transactions = (await listTransactions()).filter((transaction) =>
 		['Sedang disewa', 'Terlambat', 'Selesai'].includes(transaction.status)
 	);
 	const records = await db.select().from(returns);
-	const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(new Date());
+	const today = todayJakarta();
 	return transactions.map((transaction) => {
 		const record = records.find((item) => item.transactionId === transaction.id);
 		return {
 			transaction,
 			transactionId: transaction.id,
-			status: (record?.status === 'Selesai'
-				? 'Selesai'
-				: transaction.returnDate < today
-					? 'Terlambat'
-					: transaction.returnDate === today
-						? 'Jatuh tempo'
-						: 'Menunggu') as ReturnStatus,
+			status: returnStatus(transaction.returnDate, record?.status, today),
 			actualReturnDate: record?.actualReturnDate ?? undefined,
 			completedAt: record?.completedAt?.toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' })
 		};

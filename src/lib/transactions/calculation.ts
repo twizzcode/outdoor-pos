@@ -13,7 +13,11 @@ export function extraRentalDays(startDate: string, returnDate: string): number {
 	return Math.max(0, rentalDays(startDate, returnDate) - 3);
 }
 
-export function rentalSubtotal(items: RentalItem[], startDate: string, returnDate: string): number {
+export function rentalSubtotal(
+	items: Pick<RentalItem, 'quantity' | 'packagePrice' | 'extraDailyPrice'>[],
+	startDate: string,
+	returnDate: string
+): number {
 	const extraDays = extraRentalDays(startDate, returnDate);
 	return items.reduce(
 		(total, item) => total + (item.packagePrice + item.extraDailyPrice * extraDays) * item.quantity,

@@ -7,7 +7,14 @@ import {
 	type TransactionInput
 } from '#lib/server/services/transactions.ts';
 
-export const load: PageServerLoad = async () => getTransactionFormData();
+export const load: PageServerLoad = async ({ url }) => {
+	const data = await getTransactionFormData();
+	const customerId = url.searchParams.get('customerId');
+	return {
+		...data,
+		customerId: data.customers.find((customer) => customer.id === customerId)?.id ?? ''
+	};
+};
 export const actions: Actions = {
 	default: async ({ request, locals }) => {
 		try {
