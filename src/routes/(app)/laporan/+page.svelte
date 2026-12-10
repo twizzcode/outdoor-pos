@@ -9,7 +9,6 @@
 		TrendingUp,
 		Wrench
 	} from '@lucide/svelte';
-	import { goto } from '$app/navigation';
 	import { BarChart } from 'layerchart';
 	import { Button } from '#lib/components/ui/button';
 	import * as Card from '#lib/components/ui/card';
@@ -28,16 +27,11 @@
 	const summary = $derived(reportSummary(data));
 	const maxStatus = $derived(Math.max(...data.status.map((item) => item.count), 1));
 	const revenueConfig = {
-		revenue: { label: 'Pendapatan', color: 'var(--chart-2)' },
-		transactions: { label: 'Transaksi', color: 'var(--chart-4)' }
+		revenue: { label: 'Pendapatan', color: 'var(--chart-2)' }
 	} satisfies Chart.ChartConfig;
 	const maintenanceConfig = {
 		cost: { label: 'Biaya perawatan', color: 'var(--chart-3)' }
 	} satisfies Chart.ChartConfig;
-
-	function selectPeriod(value: ReportPeriod) {
-		goto(`?period=${encodeURIComponent(value)}`);
-	}
 </script>
 
 <svelte:head><title>Laporan — OutdoorPOS</title></svelte:head>
@@ -53,23 +47,29 @@
 		</div>
 		<div class="flex flex-wrap gap-2">
 			<div class="flex rounded-full bg-muted p-1">
-				{#each periods as item (item)}<button
-						class="h-8 rounded-full px-3 text-sm font-medium transition-colors {period === item
+				{#each periods as item (item)}<a
+						class="inline-flex h-8 items-center rounded-full px-3 text-sm font-medium transition-colors {period ===
+						item
 							? 'bg-background shadow-sm'
 							: 'text-muted-foreground hover:text-foreground'}"
-						onclick={() => selectPeriod(item)}
+						href={`?period=${encodeURIComponent(item)}`}
+						aria-current={period === item ? 'true' : undefined}
 					>
 						{item}
-					</button>{/each}
+					</a>{/each}
 			</div>
-			<Button variant="outline" href={`/laporan/export?period=${encodeURIComponent(period)}`}>
+			<Button
+				variant="outline"
+				download
+				href={`/laporan/export?period=${encodeURIComponent(period)}`}
+			>
 				<Download />Export
 			</Button>
 		</div>
 	</section>
 
 	<section class="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
-		{#each [{ label: 'Pendapatan', value: rupiah(summary.revenue), detail: `Periode ${period}`, icon: Banknote }, { label: 'Transaksi', value: summary.transactions, detail: 'Transaksi tercatat', icon: ReceiptText }, { label: 'Rata-rata transaksi', value: rupiah(summary.averageOrder), detail: 'Nilai sewa per transaksi', icon: TrendingUp }, { label: 'Utilisasi', value: `${summary.averageUtilization}%`, detail: 'Rata-rata produk teratas', icon: PackageCheck }, { label: 'Biaya perawatan', value: rupiah(summary.maintenanceCost), detail: 'Semua pekerjaan', icon: Wrench }] as stat (stat.label)}
+		{#each [{ label: 'Pendapatan', value: rupiah(summary.revenue), detail: `Periode ${period}`, icon: Banknote }, { label: 'Transaksi', value: summary.transactions, detail: 'Transaksi selesai', icon: ReceiptText }, { label: 'Rata-rata transaksi', value: rupiah(summary.averageOrder), detail: 'Nilai sewa per transaksi', icon: TrendingUp }, { label: 'Utilisasi', value: `${summary.averageUtilization}%`, detail: 'Rata-rata produk teratas', icon: PackageCheck }, { label: 'Biaya perawatan', value: rupiah(summary.maintenanceCost), detail: 'Semua pekerjaan', icon: Wrench }] as stat (stat.label)}
 			<Card.Root class="py-5">
 				<Card.Content class="flex items-start justify-between px-5">
 					<div class="min-w-0">
@@ -91,7 +91,7 @@
 				<div class="flex items-start justify-between gap-3">
 					<div>
 						<Card.Title>Tren pendapatan</Card.Title><Card.Description>
-							Pendapatan sewa dan jumlah transaksi selama {period}.
+							Pendapatan sewa dan biaya pengembalian selama {period}.
 						</Card.Description>
 					</div>
 					<span class="flex items-center gap-2 text-xs text-muted-foreground">
@@ -182,7 +182,7 @@
 								</Table.Head><Table.Head>Utilisasi</Table.Head>
 							</Table.Row>
 						</Table.Header><Table.Body>
-							{#each data.products as product, index (product.name)}<Table.Row>
+							{#each data.products as product, index (product.id)}<Table.Row>
 									<Table.Cell>
 										<div class="flex items-center gap-3">
 											<span
@@ -272,7 +272,7 @@
 			</select>
 		</Card.Header><Card.Content>
 			{#if detail === 'Produk'}<div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-					{#each data.products as product (product.name)}<div class="rounded-xl border p-4">
+					{#each data.products as product (product.id)}<div class="rounded-xl border p-4">
 							<div class="flex items-start justify-between gap-2">
 								<div>
 									<p class="font-medium">{product.name}</p>

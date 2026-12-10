@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { deserialize } from '$app/forms';
+	import { postRentalAction } from '../rental-action';
 	import { resolve } from '$app/paths';
 	import { goto } from '$app/navigation';
 	import {
@@ -34,9 +34,13 @@
 	const inventoryProducts = $derived(data.products);
 	const rentalCustomers = $derived(data.customers);
 
-	const today = new Date().toISOString().slice(0, 10);
-	const defaultReturn = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
-	let customerId = $state('');
+	const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' });
+	const today = date.format(new Date());
+	const defaultReturn = date.format(Date.now() + 2 * 86_400_000);
+	let customerId = $state(initialCustomer());
+	function initialCustomer() {
+		return data.customerId;
+	}
 	let startDate = $state(today);
 	let returnDate = $state(defaultReturn);
 	let search = $state('');
@@ -49,6 +53,7 @@
 	let notes = $state('');
 	let reviewOpen = $state(false);
 	let submitted = $state(false);
+	let pending = $state(false);
 
 	const categories = $derived([
 		'Semua kategori',
@@ -105,10 +110,19 @@
 		if (!customer) return toast.error('Pilih pelanggan aktif terlebih dahulu');
 		if (duration < 1) return toast.error('Tanggal pengembalian tidak valid');
 		if (!cart.length) return toast.error('Tambahkan minimal satu barang');
+		if (
+			[discount ?? 0, deposit ?? 0].some(
+				(value) => !Number.isInteger(value) || value < 0 || value > 2_147_483_647
+			)
+		)
+			return toast.error('Diskon atau deposit tidak valid');
 		reviewOpen = true;
 	}
 
 	async function submit() {
+		if (pending) return;
+		if (!Number.isInteger(paid ?? 0) || paid < 0 || paid > Math.min(total, 2_147_483_647))
+			return toast.error('Jumlah pembayaran tidak valid');
 		const body = new FormData();
 		body.set(
 			'transaction',
@@ -124,18 +138,22 @@
 			})
 		);
 		body.set('paid', String(Number(paid || 0)));
-		const response = await fetch('', { method: 'POST', body });
-		const result = deserialize<{ id: string }, { message: string }>(await response.text());
-		if (result.type !== 'success' || !result.data?.id) {
-			toast.error('Transaksi gagal dibuat');
-			return;
+		pending = true;
+		try {
+			const result = await postRentalAction<{ id: string }>(
+				location.pathname,
+				body,
+				'Transaksi gagal dibuat'
+			);
+			if (result.type === 'failure') return toast.error(result.message);
+			if (result.type !== 'success' || !result.data?.id) return;
+			submitted = true;
+			reviewOpen = false;
+			toast.success('Transaksi berhasil dibuat');
+			await goto(resolve('/(app)/transaksi/[id]', { id: result.data.id }));
+		} finally {
+			pending = false;
 		}
-		submitted = true;
-		reviewOpen = false;
-		toast.success('Transaksi berhasil dibuat', {
-			description: 'Harga dan stok diverifikasi server.'
-		});
-		await goto(resolve('/(app)/transaksi/[id]', { id: result.data.id }));
 	}
 
 	function beforeUnload(event: BeforeUnloadEvent) {
@@ -441,6 +459,7 @@
 			</div>
 			<Dialog.Footer>
 				<Button variant="outline" onclick={() => (reviewOpen = false)}>Kembali</Button><Button
+					disabled={pending}
 					onclick={submit}
 				>
 					<Check />Buat transaksi

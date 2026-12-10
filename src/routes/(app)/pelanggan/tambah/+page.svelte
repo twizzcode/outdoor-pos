@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { deserialize } from '$app/forms';
 	import { resolve } from '$app/paths';
 	import { goto } from '$app/navigation';
 	import { ArrowLeft } from '@lucide/svelte';
@@ -10,11 +11,16 @@
 	async function save(customer: Customer) {
 		const body = new FormData();
 		body.set('customer', JSON.stringify(customer));
-		const response = await fetch('', { method: 'POST', body });
-		if (!response.ok) {
-			toast.error('Pelanggan gagal ditambahkan');
-			return;
-		}
+		const response = await fetch('', {
+			method: 'POST',
+			body,
+			headers: { accept: 'application/json' }
+		});
+		const result = deserialize<never, { message: string }>(await response.text());
+		if (result.type !== 'redirect')
+			return result.type === 'failure'
+				? (result.data?.message ?? 'Pelanggan gagal ditambahkan')
+				: 'Pelanggan gagal ditambahkan';
 		toast.success('Pelanggan berhasil ditambahkan', {
 			description: customer.name
 		});

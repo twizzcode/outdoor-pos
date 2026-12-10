@@ -32,6 +32,7 @@
 	import StatusBadge from '#lib/components/status-badge.svelte';
 	import type { PageProps } from './$types';
 	import { rupiah } from '#lib/inventory/format';
+	import { postAction } from '#lib/inventory/post-action';
 	import type { ProductUnit } from '#lib/inventory/types';
 
 	let { data }: PageProps = $props();
@@ -43,6 +44,10 @@
 	let activeTab = $state<'variants' | 'units' | 'history'>('variants');
 	let unitSearch = $state('');
 	let adjustmentOpen = $state(false);
+	let addUnitOpen = $state(false);
+	let newCode = $state('');
+	let newLocation = $state('');
+	let saving = $state(false);
 	let archiveOpen = $state(false);
 	let unitOpen = $state(false);
 	let selectedUnit = $state<ProductUnit | null>(null);
@@ -51,7 +56,8 @@
 	let adjustmentAmount = $state(1);
 	let adjustmentReason = $state('Pembelian baru');
 	$effect(() => {
-		if (!adjustmentVariant && variants[0]) adjustmentVariant = variants[0].id;
+		if (!variants.some((variant) => variant.id === adjustmentVariant))
+			adjustmentVariant = variants[0]?.id ?? '';
 	});
 
 	const totalStock = $derived(variants.reduce((sum, variant) => sum + variant.stock, 0));
@@ -69,9 +75,43 @@
 		return resolve('/(app)/inventaris/[id]/edit', { id: productId });
 	}
 
+	async function mutate(action: string, body?: FormData) {
+		if (saving) return false;
+		saving = true;
+		try {
+			const result = await postAction(action, body);
+			if (result.type === 'redirect') await goto(result.location, { invalidateAll: true });
+			else await invalidateAll();
+			return true;
+		} catch (error) {
+			toast.error(error instanceof Error ? error.message : 'Perubahan gagal disimpan');
+			return false;
+		} finally {
+			saving = false;
+		}
+	}
+
+	async function saveNewUnit() {
+		const body = new FormData();
+		body.set('variantId', adjustmentVariant);
+		body.set('code', newCode);
+		body.set('location', newLocation);
+		if (!(await mutate('?/addUnit', body))) return;
+		addUnitOpen = false;
+		newCode = '';
+		newLocation = '';
+		activeTab = 'units';
+		toast.success('Unit ditambahkan');
+	}
+
 	async function applyAdjustment() {
 		const variant = variants.find((item) => item.id === adjustmentVariant);
-		if (!variant || adjustmentAmount < 1 || !adjustmentReason.trim()) {
+		if (
+			!variant ||
+			!Number.isInteger(adjustmentAmount) ||
+			adjustmentAmount < (adjustmentType === 'correction' ? 0 : 1) ||
+			!adjustmentReason.trim()
+		) {
 			toast.error('Lengkapi data penyesuaian stok');
 			return;
 		}
@@ -80,17 +120,15 @@
 		body.set('type', adjustmentType);
 		body.set('amount', String(adjustmentAmount));
 		body.set('reason', adjustmentReason);
-		const response = await fetch('?/adjust', { method: 'POST', body });
-		if (!response.ok) return toast.error('Stok gagal disesuaikan');
+		if (!(await mutate('?/adjust', body))) return;
 		adjustmentOpen = false;
 		toast.success('Stok berhasil disesuaikan', {
 			description: `${variant.name} · ${adjustmentReason}`
 		});
-		await invalidateAll();
 	}
 
 	function openUnit(unit: ProductUnit) {
-		selectedUnit = unit;
+		selectedUnit = { ...unit };
 		unitOpen = true;
 	}
 
@@ -100,19 +138,16 @@
 		body.set('id', selectedUnit.id);
 		body.set('condition', selectedUnit.condition);
 		body.set('location', selectedUnit.location);
-		const response = await fetch('?/unit', { method: 'POST', body });
-		if (!response.ok) return toast.error('Unit gagal diperbarui');
+		if (!(await mutate('?/unit', body))) return;
 		unitOpen = false;
 		toast.success('Kondisi unit diperbarui', { description: selectedUnit.code });
-		await invalidateAll();
 	}
 
 	async function archiveProduct() {
+		const name = product.name;
+		if (!(await mutate('?/archive'))) return;
 		archiveOpen = false;
-		const response = await fetch('?/archive', { method: 'POST' });
-		if (!response.ok) return toast.error('Produk gagal diarsipkan');
-		toast.success('Produk diarsipkan', { description: product.name });
-		await goto(resolve('/(app)/inventaris'));
+		toast.success('Produk diarsipkan', { description: name });
 	}
 </script>
 
@@ -152,9 +187,15 @@
 				</div>
 			</div>
 			<div class="flex flex-wrap gap-2">
-				<Button variant="outline" onclick={() => (adjustmentOpen = true)}>
-					<Settings2 />Sesuaikan stok
-				</Button>
+				{#if product.trackingMode === 'quantity'}
+					<Button variant="outline" onclick={() => (adjustmentOpen = true)}>
+						<Settings2 />Sesuaikan stok
+					</Button>
+				{:else}
+					<Button variant="outline" onclick={() => (addUnitOpen = true)}>
+						<Plus />Tambah unit
+					</Button>
+				{/if}
 				<Button href={editRoute()}><Edit3 />Edit barang</Button>
 				<DropdownMenu.Root>
 					<DropdownMenu.Trigger>
@@ -254,7 +295,7 @@
 							{#if product.trackingMode === 'unit'}<Button
 									size="sm"
 									variant="outline"
-									onclick={() => toast.info('Tambah unit melalui penyesuaian stok')}
+									onclick={() => (addUnitOpen = true)}
 								>
 									<Plus />Unit
 								</Button>{/if}
@@ -396,7 +437,7 @@
 		<Dialog.Content>
 			<Dialog.Header>
 				<Dialog.Title>Penyesuaian stok</Dialog.Title><Dialog.Description>
-					Simulasi perubahan stok produk. Perubahan bertahan sampai halaman dimuat ulang.
+					Perubahan dicatat dalam riwayat stok.
 				</Dialog.Description>
 			</Dialog.Header>
 			<div class="space-y-4">
@@ -428,7 +469,7 @@
 					</Label><Input
 						id="adjustment-amount"
 						type="number"
-						min="1"
+						min={adjustmentType === 'correction' ? 0 : 1}
 						bind:value={adjustmentAmount}
 					/>
 				</div>
@@ -442,9 +483,54 @@
 			</div>
 			<Dialog.Footer>
 				<Button variant="outline" onclick={() => (adjustmentOpen = false)}>Batal</Button><Button
+					disabled={saving}
 					onclick={applyAdjustment}
 				>
 					Simpan penyesuaian
+				</Button>
+			</Dialog.Footer>
+		</Dialog.Content>
+	</Dialog.Root>
+
+	<Dialog.Root bind:open={addUnitOpen}>
+		<Dialog.Content>
+			<Dialog.Header>
+				<Dialog.Title>Tambah unit</Dialog.Title><Dialog.Description>
+					Unit baru dicatat dengan kondisi baik.
+				</Dialog.Description>
+			</Dialog.Header>
+			<div class="space-y-4">
+				<div>
+					<Label for="unit-add-variant" class="mb-2">Varian</Label>
+					<select
+						id="unit-add-variant"
+						bind:value={adjustmentVariant}
+						class="h-9 w-full rounded-xl border bg-background px-3 text-sm"
+					>
+						{#each variants as variant (variant.id)}<option value={variant.id}>
+								{variant.name}
+							</option>{/each}
+					</select>
+				</div>
+				<div>
+					<Label for="unit-add-code" class="mb-2">Kode unit</Label><Input
+						id="unit-add-code"
+						bind:value={newCode}
+					/>
+				</div>
+				<div>
+					<Label for="unit-add-location" class="mb-2">Lokasi</Label><Input
+						id="unit-add-location"
+						bind:value={newLocation}
+					/>
+				</div>
+			</div>
+			<Dialog.Footer>
+				<Button variant="outline" onclick={() => (addUnitOpen = false)}>Batal</Button><Button
+					disabled={saving}
+					onclick={saveNewUnit}
+				>
+					Simpan unit
 				</Button>
 			</Dialog.Footer>
 		</Dialog.Content>
@@ -468,17 +554,6 @@
 						</select>
 					</div>
 					<div>
-						<Label for="unit-status" class="mb-2">Status</Label><select
-							id="unit-status"
-							bind:value={selectedUnit.status}
-							class="h-9 w-full rounded-xl border bg-background px-3 text-sm"
-						>
-							<option>Tersedia</option><option>Disewa</option><option>Dipesan</option><option>
-								Perawatan
-							</option>
-						</select>
-					</div>
-					<div>
 						<Label for="unit-location" class="mb-2">Lokasi</Label><Input
 							id="unit-location"
 							bind:value={selectedUnit.location}
@@ -487,6 +562,7 @@
 				</div>
 				<Dialog.Footer>
 					<Button variant="outline" onclick={() => (unitOpen = false)}>Batal</Button><Button
+						disabled={saving}
 						onclick={saveUnit}
 					>
 						Simpan unit
@@ -508,6 +584,7 @@
 			<Dialog.Footer>
 				<Button variant="outline" onclick={() => (archiveOpen = false)}>Batal</Button><Button
 					variant="destructive"
+					disabled={saving}
 					onclick={archiveProduct}
 				>
 					Arsipkan produk

@@ -113,7 +113,7 @@ const [good] = await saveInspections(
 				quantity: 1,
 				damageFee: 0,
 				lostFee: 0,
-				notes: '',
+				notes: 'Tali penyekat lepas',
 				inspected: true
 			}
 		]
@@ -204,7 +204,7 @@ await assert.rejects(
 		null
 	)
 );
-assert.equal((await getReturn(transaction.id))!.status, 'Menunggu');
+assert.equal((await getReturn(transaction.id))!.status, 'Terlambat');
 const result = await finalizeReturn(
 	{
 		transactionId: transaction.id,

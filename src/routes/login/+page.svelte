@@ -6,7 +6,7 @@
 	import * as Card from '#lib/components/ui/card';
 	import { TentTree } from '@lucide/svelte';
 
-	let { form }: PageProps = $props();
+	let { data, form }: PageProps = $props();
 </script>
 
 <svelte:head><title>Masuk — OutdoorPOS</title></svelte:head>
@@ -23,7 +23,11 @@
 			<Card.Description>Gunakan akun administrator toko.</Card.Description>
 		</Card.Header>
 		<Card.Content>
-			<form method="POST" action="?/login" class="space-y-4">
+			<form
+				method="POST"
+				action={`?/login&redirectTo=${encodeURIComponent(data.redirectTo)}`}
+				class="space-y-4"
+			>
 				<div>
 					<Label for="email" class="mb-2">Email</Label>
 					<Input

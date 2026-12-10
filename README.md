@@ -35,6 +35,10 @@ Gunakan database Neon kosong atau database yang sudah memakai migrasi dari repo 
 
 Atur `DATABASE_URL`, `ORIGIN` (URL HTTPS aplikasi), dan `BETTER_AUTH_SECRET` di lingkungan deployment. Jalankan `bun run db:migrate` pada database target sebelum membuka aplikasi. `db:seed` juga membuat data contoh, jadi gunakan hanya untuk development atau staging. Pendaftaran publik ditutup; siapkan akun staf lewat provisioning terkontrol sebelum membuka production.
 
+## Tes browser pelanggan
+
+Gunakan PostgreSQL development yang sudah dimigrasi dan di-seed, bukan database produksi. Jalankan aplikasi di `localhost:5178`. Dengan `playwright-core` dan Chromium tersedia, jalankan `SEED_ADMIN_PASSWORD=... CHROMIUM_PATH=/path/to/chromium node scripts/smoke-customers.mjs`. Bila paket dipasang di luar repo, set `PLAYWRIGHT_CORE` ke path file entry point-nya. Tes membuat pelanggan di database uji.
+
 ## Foto inventaris
 
 Foto opsional saat tambah barang. PNG, JPEG, dan WebP hingga 3 MB dikonversi di server ke WebP (sisi terpanjang maksimal 1600 piksel). Neon menyimpan file di bucket privat `cdn`; PostgreSQL menyimpan key. Detail barang menampilkan foto dengan URL yang berlaku 15 menit.

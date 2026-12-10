@@ -5,8 +5,8 @@ import {
 	getCustomer,
 	getCustomerMetrics,
 	getCustomerTransactions,
-	setCustomerStatus,
-	updateCustomer
+	setCustomerNotes,
+	setCustomerStatus
 } from '#lib/server/services/customers.ts';
 
 export const load: PageServerLoad = async ({ params }) => {
@@ -33,16 +33,11 @@ export const actions: Actions = {
 			throw error;
 		}
 	},
-	notes: async ({ request, params, locals }) => {
+	notes: async ({ request, params }) => {
 		try {
-			const customer = await getCustomer(params.id);
-			if (!customer) throw new CustomerError('Pelanggan tidak ditemukan', 404);
-			const data = await request.formData();
-			await updateCustomer(
-				params.id,
-				{ ...customer, notes: String(data.get('notes')) },
-				locals.user!.id
-			);
+			const notes = (await request.formData()).get('notes');
+			if (typeof notes !== 'string') return fail(400, { message: 'Catatan tidak valid' });
+			await setCustomerNotes(params.id, notes);
 			return { success: true };
 		} catch (error) {
 			if (error instanceof CustomerError) return fail(error.status, { message: error.message });

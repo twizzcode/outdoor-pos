@@ -54,7 +54,7 @@
 	</section>
 
 	<section class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-		{#each [{ label: 'Menunggu', value: maintenanceRecords.filter( (item) => item.status.startsWith('Menunggu') ).length, detail: 'Pemeriksaan atau perbaikan', icon: Clock3 }, { label: 'Dikerjakan', value: maintenanceRecords.filter((item) => item.status === 'Sedang dikerjakan').length, detail: 'Sedang diproses', icon: Wrench }, { label: 'Selesai', value: maintenanceRecords.filter((item) => item.status === 'Selesai').length, detail: 'Siap kembali ke inventaris', icon: CircleCheckBig }, { label: 'Estimasi biaya', value: rupiah(costs.estimated), detail: `Aktual ${rupiah(costs.actual)}`, icon: ShieldAlert }] as stat (stat.label)}
+		{#each [{ label: 'Menunggu', value: maintenanceRecords.filter( (item) => item.status.startsWith('Menunggu') ).length, detail: 'Pemeriksaan atau perbaikan', icon: Clock3 }, { label: 'Dikerjakan', value: maintenanceRecords.filter((item) => item.status === 'Sedang dikerjakan').length, detail: 'Sedang diproses', icon: Wrench }, { label: 'Selesai', value: maintenanceRecords.filter((item) => item.status === 'Selesai').length, detail: 'Dikembalikan ke inventaris', icon: CircleCheckBig }, { label: 'Estimasi biaya', value: rupiah(costs.estimated), detail: `Aktual ${rupiah(costs.actual)}`, icon: ShieldAlert }] as stat (stat.label)}
 			<Card.Root class="py-5">
 				<Card.Content class="flex items-start justify-between px-5">
 					<div>

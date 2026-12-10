@@ -6,7 +6,7 @@ import {
 	transitionReservation
 } from '#lib/server/services/reservations.ts';
 import type { ReservationStatus } from '#lib/reservations/types';
-import { convertReservation } from '#lib/server/services/transactions.ts';
+import { convertReservation, TransactionError } from '#lib/server/services/transactions.ts';
 
 export const load: PageServerLoad = async ({ params }) => {
 	const reservation = await getReservation(params.id);
@@ -29,7 +29,12 @@ export const actions: Actions = {
 		}
 	},
 	convert: async ({ params, locals }) => {
-		const transaction = await convertReservation(params.id, locals.user!.id);
-		return { success: true, id: transaction.id };
+		try {
+			const transaction = await convertReservation(params.id, locals.user!.id);
+			return { success: true, id: transaction.id };
+		} catch (error) {
+			if (error instanceof TransactionError) return fail(error.status, { message: error.message });
+			throw error;
+		}
 	}
 };

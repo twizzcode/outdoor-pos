@@ -9,7 +9,6 @@
 		CircleUserRound,
 		FileText,
 		MapPin,
-		PackageCheck,
 		Printer,
 		ShieldAlert,
 		Wrench
@@ -23,26 +22,15 @@
 	import * as Dialog from '#lib/components/ui/dialog';
 	import MaintenanceStatusBadge from '#lib/components/maintenance-status-badge.svelte';
 	import { rupiah } from '#lib/inventory/format';
+	import { postAction } from '#lib/inventory/post-action';
 	import type { DamageLevel, MaintenanceStatus } from '#lib/maintenance/types';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
-	function initialRecord() {
-		return data.record;
-	}
-	const original = initialRecord();
-	let record = $state(structuredClone(original));
-	let releaseOpen = $state(false);
+	let record = $derived(structuredClone(data.record));
 	let retireOpen = $state(false);
-	let submitted = $state(false);
-	let destination = $state('Rak inventaris asal');
-	const statuses: MaintenanceStatus[] = [
-		'Menunggu pemeriksaan',
-		'Menunggu perbaikan',
-		'Sedang dikerjakan',
-		'Selesai',
-		'Tidak dapat diperbaiki'
-	];
+	let saving = $state(false);
+	const closed = $derived(Boolean(data.record.completedAt));
 	const damageLevels: DamageLevel[] = ['Ringan', 'Sedang', 'Berat'];
 
 	const timeline = $derived(
@@ -61,19 +49,15 @@
 					},
 					{
 						label: 'Kembali ke inventaris',
-						detail: record.status === 'Selesai' ? 'Menunggu konfirmasi admin' : 'Belum tersedia',
-						done: false
+						detail: record.status === 'Selesai' ? record.location : 'Tidak tersedia',
+						done: record.status === 'Selesai'
 					}
 				]
 			: []
 	);
 
-	async function save() {
-		if (!record) return;
-		if (!record.issue.trim() || !record.assignee.trim())
-			return toast.error('Masalah dan penanggung jawab wajib diisi');
-		if (record.estimatedCost < 0 || record.actualCost < 0)
-			return toast.error('Biaya tidak boleh negatif');
+	async function save(status?: MaintenanceStatus) {
+		if (saving || closed) return;
 		const body = new FormData();
 		for (const key of [
 			'issue',
@@ -82,60 +66,27 @@
 			'estimatedCost',
 			'actualCost',
 			'actions',
-			'notes'
+			'notes',
+			'damageLevel'
 		] as const)
-			body.set(key, String(record[key]));
-		const response = await fetch('?/update', { method: 'POST', body });
-		if (!response.ok) {
-			toast.error('Data perawatan gagal disimpan');
-			return;
+			body.set(key, String(record[key] ?? ''));
+		if (status) body.set('status', status);
+		saving = true;
+		try {
+			const result = await postAction(status ? '?/status' : '?/update', body);
+			if (result.type !== 'success') throw new Error('Data perawatan gagal disimpan');
+			retireOpen = false;
+			await invalidateAll();
+			toast.success(
+				status === 'Selesai'
+					? 'Perawatan selesai. Stok dikembalikan ke inventaris.'
+					: 'Data perawatan diperbarui'
+			);
+		} catch (error) {
+			toast.error(error instanceof Error ? error.message : 'Data perawatan gagal disimpan');
+		} finally {
+			saving = false;
 		}
-		submitted = true;
-		toast.success('Data perawatan diperbarui', {
-			description: 'Perubahan tersimpan.'
-		});
-		await invalidateAll();
-	}
-
-	async function transition(status: MaintenanceStatus) {
-		await save();
-		const body = new FormData();
-		body.set('status', status);
-		const response = await fetch('?/status', { method: 'POST', body });
-		if (!response.ok) {
-			toast.error('Status perawatan gagal diperbarui');
-			return false;
-		}
-		await invalidateAll();
-		return true;
-	}
-
-	async function startWork() {
-		if (!(await transition('Sedang dikerjakan'))) return;
-		toast.success('Pekerjaan perawatan dimulai');
-	}
-
-	async function finishWork() {
-		if (!record) return;
-		if (!record.actions.trim()) return toast.error('Isi tindakan perawatan sebelum menyelesaikan');
-		if (!(await transition('Selesai'))) return;
-		toast.success('Perawatan ditandai selesai');
-	}
-
-	function releaseUnit() {
-		if (!record) return;
-		releaseOpen = false;
-		submitted = true;
-		toast.success('Unit dikembalikan ke inventaris', {
-			description: `${record.unitCode} · ${destination}`
-		});
-	}
-
-	async function retireUnit() {
-		if (!record) return;
-		if (!(await transition('Tidak dapat diperbaiki'))) return;
-		retireOpen = false;
-		toast.success('Unit ditandai tidak dapat diperbaiki');
 	}
 
 	function printReport() {
@@ -144,8 +95,7 @@
 	}
 
 	function beforeUnload(event: BeforeUnloadEvent) {
-		if (!submitted && record && original && JSON.stringify(record) !== JSON.stringify(original))
-			event.preventDefault();
+		if (JSON.stringify(record) !== JSON.stringify(data.record)) event.preventDefault();
 	}
 </script>
 
@@ -179,17 +129,21 @@
 			<div class="flex flex-wrap gap-2 print:hidden">
 				<Button variant="outline" onclick={printReport}>
 					<Printer />Cetak laporan
-				</Button>{#if record.status === 'Menunggu pemeriksaan' || record.status === 'Menunggu perbaikan'}<Button
-						onclick={startWork}
-					>
+				</Button>
+				{#if record.status === 'Menunggu pemeriksaan'}
+					<Button variant="outline" disabled={saving} onclick={() => save('Menunggu perbaikan')}>
+						Antrekan perbaikan
+					</Button>
+				{/if}
+				{#if record.status === 'Menunggu pemeriksaan' || record.status === 'Menunggu perbaikan'}
+					<Button disabled={saving} onclick={() => save('Sedang dikerjakan')}>
 						<Wrench />Mulai pekerjaan
-					</Button>{:else if record.status === 'Sedang dikerjakan'}<Button onclick={finishWork}>
-						<Check />Tandai selesai
-					</Button>{:else if record.status === 'Selesai'}<Button
-						onclick={() => (releaseOpen = true)}
-					>
-						<PackageCheck />Kembali ke inventaris
-					</Button>{/if}
+					</Button>
+				{:else if record.status === 'Sedang dikerjakan'}
+					<Button disabled={saving} onclick={() => save('Selesai')}>
+						<Check />Selesai dan kembalikan stok
+					</Button>
+				{/if}
 			</div>
 		</section>
 
@@ -221,6 +175,7 @@
 						<div>
 							<Label for="damage-level" class="mb-2">Tingkat kerusakan</Label><select
 								id="damage-level"
+								disabled={closed || saving}
 								bind:value={record.damageLevel}
 								class="h-9 w-full rounded-xl border bg-background px-3 text-sm"
 							>
@@ -230,12 +185,14 @@
 						<div>
 							<Label for="maintenance-location" class="mb-2">Lokasi</Label><Input
 								id="maintenance-location"
+								disabled={closed || saving}
 								bind:value={record.location}
 							/>
 						</div>
 						<div class="sm:col-span-2">
 							<Label for="issue" class="mb-2">Masalah ditemukan</Label><Textarea
 								id="issue"
+								disabled={closed || saving}
 								bind:value={record.issue}
 								rows={3}
 							/>
@@ -243,6 +200,7 @@
 						<div class="sm:col-span-2">
 							<Label for="diagnostic-notes" class="mb-2">Catatan pemeriksaan</Label><Textarea
 								id="diagnostic-notes"
+								disabled={closed || saving}
 								bind:value={record.notes}
 								rows={3}
 								placeholder="Hasil pemeriksaan, kebutuhan komponen, atau risiko..."
@@ -258,17 +216,13 @@
 						</Card.Description>
 					</Card.Header><Card.Content class="grid gap-4 sm:grid-cols-2">
 						<div>
-							<Label for="maintenance-status" class="mb-2">Status</Label><select
-								id="maintenance-status"
-								bind:value={record.status}
-								class="h-9 w-full rounded-xl border bg-background px-3 text-sm"
-							>
-								{#each statuses as status (status)}<option>{status}</option>{/each}
-							</select>
+							<p class="mb-2 text-sm font-medium">Status</p>
+							<MaintenanceStatusBadge status={record.status} />
 						</div>
 						<div>
 							<Label for="assignee" class="mb-2">Penanggung jawab</Label><Input
 								id="assignee"
+								disabled={closed || saving}
 								bind:value={record.assignee}
 							/>
 						</div>
@@ -277,6 +231,7 @@
 								id="estimated-cost"
 								type="number"
 								min="0"
+								disabled={closed || saving}
 								bind:value={record.estimatedCost}
 							/>
 						</div>
@@ -285,26 +240,28 @@
 								id="actual-cost"
 								type="number"
 								min="0"
+								disabled={closed || saving}
 								bind:value={record.actualCost}
 							/>
 						</div>
 						<div class="sm:col-span-2">
 							<Label for="actions" class="mb-2">Tindakan perawatan</Label><Textarea
 								id="actions"
+								disabled={closed || saving}
 								bind:value={record.actions}
 								rows={4}
 								placeholder="Komponen diganti, dibersihkan, diuji, atau tindakan lain..."
 							/>
 						</div>
-					</Card.Content><Card.Footer class="justify-between border-t">
-						<Button
-							variant="destructive"
-							onclick={() => (retireOpen = true)}
-							disabled={record.status === 'Tidak dapat diperbaiki'}
-						>
-							Tidak dapat diperbaiki
-						</Button><Button onclick={save}><Check />Simpan perubahan</Button>
-					</Card.Footer>
+					</Card.Content>
+					{#if !closed}
+						<Card.Footer class="justify-between border-t">
+							<Button variant="destructive" disabled={saving} onclick={() => (retireOpen = true)}>
+								Tidak dapat diperbaiki
+							</Button>
+							<Button disabled={saving} onclick={() => save()}><Check />Simpan perubahan</Button>
+						</Card.Footer>
+					{/if}
 				</Card.Root>
 			</div>
 
@@ -393,29 +350,6 @@
 		</footer>
 	</div>
 
-	<Dialog.Root bind:open={releaseOpen}>
-		<Dialog.Content>
-			<Dialog.Header>
-				<Dialog.Title>Kembalikan unit ke inventaris?</Dialog.Title><Dialog.Description>
-					Unit akan ditandai baik dan tersedia kembali dalam simulasi frontend.
-				</Dialog.Description>
-			</Dialog.Header>
-			<div>
-				<Label for="destination" class="mb-2">Lokasi tujuan</Label><Input
-					id="destination"
-					bind:value={destination}
-				/>
-			</div>
-			<Dialog.Footer>
-				<Button variant="outline" onclick={() => (releaseOpen = false)}>Batal</Button><Button
-					onclick={releaseUnit}
-				>
-					<PackageCheck />Kembalikan unit
-				</Button>
-			</Dialog.Footer>
-		</Dialog.Content>
-	</Dialog.Root>
-
 	<Dialog.Root bind:open={retireOpen}>
 		<Dialog.Content>
 			<Dialog.Header>
@@ -429,7 +363,8 @@
 			<Dialog.Footer>
 				<Button variant="outline" onclick={() => (retireOpen = false)}>Batal</Button><Button
 					variant="destructive"
-					onclick={retireUnit}
+					disabled={saving}
+					onclick={() => save('Tidak dapat diperbaiki')}
 				>
 					Konfirmasi
 				</Button>

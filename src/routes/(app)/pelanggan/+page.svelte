@@ -134,7 +134,13 @@
 								onclick={() => goto(detailRoute(customer.id))}
 							>
 								<Table.Cell>
-									<p class="font-medium">{customer.name}</p>
+									<a
+										href={detailRoute(customer.id)}
+										class="font-medium hover:underline"
+										onclick={(event) => event.stopPropagation()}
+									>
+										{customer.name}
+									</a>
 									<p class="text-xs text-muted-foreground">
 										{customer.code} · Bergabung {customer.joinedAt}
 									</p>

@@ -24,6 +24,7 @@
 
 	let search = $state('');
 	let status = $state('Semua status');
+	let reservationTab = $state('calendar');
 	let currentMonth = $state(new Date());
 	const statuses = [
 		'Semua status',
@@ -113,7 +114,7 @@
 		{/each}
 	</section>
 
-	<Tabs.Root value="calendar">
+	<Tabs.Root bind:value={reservationTab}>
 		<Tabs.List class="grid w-full grid-cols-2 sm:w-80">
 			<Tabs.Trigger value="calendar"><CalendarDays />Kalender</Tabs.Trigger><Tabs.Trigger
 				value="list"

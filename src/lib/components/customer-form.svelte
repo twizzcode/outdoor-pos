@@ -7,6 +7,7 @@
 	import { Textarea } from '#lib/components/ui/textarea';
 	import * as Card from '#lib/components/ui/card';
 	import type { Customer, CustomerStatus } from '#lib/customers/types';
+	import { validCustomerPhone } from '#lib/customers/calculation';
 
 	let {
 		customer,
@@ -15,7 +16,7 @@
 	}: {
 		customer?: Customer;
 		cancelHref: string;
-		onSave: (value: Customer) => void | Promise<void>;
+		onSave: (value: Customer) => Promise<string | void>;
 	} = $props();
 
 	const initialCustomer = untrack(() => customer);
@@ -23,8 +24,8 @@
 		initialCustomer
 			? structuredClone(initialCustomer)
 			: {
-					id: `c-${Date.now()}`,
-					code: `CUS-${String(Date.now()).slice(-3)}`,
+					id: '',
+					code: '',
 					name: '',
 					phone: '',
 					email: '',
@@ -33,11 +34,12 @@
 					emergencyContact: '',
 					status: 'Aktif',
 					notes: '',
-					joinedAt: '19 Nov 2026'
+					joinedAt: ''
 				}
 	);
 	let error = $state('');
-	let submitted = $state(false);
+	let saving = $state(false);
+	const initialForm = JSON.stringify($state.snapshot(form));
 	const statuses: CustomerStatus[] = ['Aktif', 'Diblokir'];
 
 	async function save() {
@@ -50,16 +52,23 @@
 			error = 'Format email tidak valid.';
 			return;
 		}
-		if (!/^\d[\d -]{7,}$/.test(form.phone)) {
+		if (!validCustomerPhone(form.phone.trim())) {
 			error = 'Nomor telepon minimal delapan digit.';
 			return;
 		}
-		submitted = true;
-		await onSave(structuredClone(form));
+		if (saving) return;
+		saving = true;
+		try {
+			error = (await onSave($state.snapshot(form))) ?? '';
+		} catch {
+			error = 'Pelanggan gagal disimpan. Periksa koneksi lalu coba lagi.';
+		} finally {
+			saving = false;
+		}
 	}
 
 	function beforeUnload(event: BeforeUnloadEvent) {
-		if (!submitted && JSON.stringify(form) !== JSON.stringify(customer)) event.preventDefault();
+		if (JSON.stringify(form) !== initialForm) event.preventDefault();
 	}
 </script>
 
@@ -86,12 +95,15 @@
 					placeholder="Nama sesuai identitas"
 				/>
 			</div>
-			<div>
-				<Label for="customer-code" class="mb-2">Kode pelanggan</Label><Input
-					id="customer-code"
-					bind:value={form.code}
-				/>
-			</div>
+			{#if customer}
+				<div>
+					<Label for="customer-code" class="mb-2">Kode pelanggan</Label><Input
+						id="customer-code"
+						value={form.code}
+						readonly
+					/>
+				</div>
+			{/if}
 			<div>
 				<Label for="customer-identity" class="mb-2">Nomor identitas</Label><Input
 					id="customer-identity"
@@ -155,7 +167,10 @@
 	</Card.Root>
 
 	<div class="flex items-center justify-between border-t pt-5">
-		<Button href={cancelHref} variant="outline"><ArrowLeft />Batal</Button><Button onclick={save}>
+		<Button href={cancelHref} variant="outline"><ArrowLeft />Batal</Button><Button
+			disabled={saving}
+			onclick={save}
+		>
 			{#if customer}<Save />Simpan perubahan{:else}<Check />Tambah pelanggan{/if}
 		</Button>
 	</div>

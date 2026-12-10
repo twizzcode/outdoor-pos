@@ -7,6 +7,7 @@
 		CalendarClock,
 		ClipboardPlus,
 		LayoutDashboard,
+		LogOut,
 		PackageCheck,
 		RotateCcw,
 		Settings,
@@ -79,7 +80,8 @@
 						<Sidebar.MenuItem>
 							<Sidebar.MenuButton
 								isActive={page.url.pathname === item.href ||
-									page.url.pathname.startsWith(`${item.href}/`)}
+									(page.url.pathname.startsWith(`${item.href}/`) &&
+										!(item.href === '/inventaris' && page.url.pathname === '/inventaris/tambah'))}
 								tooltipContent={item.title}
 							>
 								{#snippet child({ props })}
@@ -99,7 +101,7 @@
 	<Sidebar.Footer class="border-t">
 		<Sidebar.Menu>
 			<Sidebar.MenuItem>
-				<Sidebar.MenuButton tooltipContent="Pengaturan">
+				<Sidebar.MenuButton aria-disabled="true" tooltipContent="Pengaturan — Segera">
 					<Settings />
 					<span>Pengaturan</span>
 					<Badge variant="outline" class="ml-auto group-data-[collapsible=icon]:hidden">
@@ -121,7 +123,12 @@
 			<Sidebar.MenuItem>
 				<form method="POST" action="/login?/logout">
 					<Sidebar.MenuButton tooltipContent="Keluar">
-						<span>Keluar</span>
+						{#snippet child({ props })}
+							<button {...props} type="submit" aria-label="Keluar">
+								<LogOut />
+								<span class="group-data-[collapsible=icon]:hidden">Keluar</span>
+							</button>
+						{/snippet}
 					</Sidebar.MenuButton>
 				</form>
 			</Sidebar.MenuItem>

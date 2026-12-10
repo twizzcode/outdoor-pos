@@ -59,6 +59,7 @@ export async function getReport(periodInput: ReportPeriod): Promise<ReportData> 
 		group by bucket order by bucket`);
 
 	const productRows = await db.execute<{
+		id: string;
 		name: string;
 		category: string;
 		rentals: number;
@@ -88,7 +89,7 @@ export async function getReport(periodInput: ReportPeriod): Promise<ReportData> 
 				coalesce((select count(*) from product_variants pv join inventory_units u on u.variant_id = pv.id where pv.product_id = p.id and u.archived_at is null), 0) as stock
 			from products p
 		)
-		select p.name, c.name as category, count(distinct iv.transaction_id)::int as rentals,
+		select p.id, p.name, c.name as category, count(distinct iv.transaction_id)::int as rentals,
 			round(sum(
 				case when iv.transaction_gross = 0 then 0 else iv.gross / iv.transaction_gross * greatest(0, iv.transaction_gross - iv.discount) end +
 				coalesce(rf.item_fee, 0) + coalesce(iv.late_fee, 0) +
@@ -115,7 +116,7 @@ export async function getReport(periodInput: ReportPeriod): Promise<ReportData> 
 
 	const maintenanceRows = await db.execute<{ label: string; cost: number }>(sql`
 		with report_range as (${rangeSql(period)})
-		select c.name as label, sum(case when m.actual_cost > 0 then m.actual_cost else m.estimated_cost end)::int as cost
+		select c.name as label, sum(case when m.completed_at is not null or m.actual_cost > 0 then m.actual_cost else m.estimated_cost end)::int as cost
 		from maintenance_records m
 		join report_range rr on coalesce(m.completed_at, m.reported_at) >= rr.start_at and coalesce(m.completed_at, m.reported_at) < rr.end_at
 		join product_variants pv on pv.id = m.variant_id
@@ -141,7 +142,10 @@ export async function getReport(periodInput: ReportPeriod): Promise<ReportData> 
 }
 
 function csvCell(value: string | number) {
-	const text = String(value);
+	const text =
+		typeof value === 'string' && /^(?:\s*[=+@-]|[\t\r\n])/.test(value)
+			? `'${value}`
+			: String(value);
 	return /[",\n\r]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
@@ -172,6 +176,30 @@ export async function reportCsv(period: ReportPeriod) {
 }
 
 export async function getDashboard() {
+	const inventory = sql`
+		with store_date as (select (now() at time zone 'Asia/Jakarta')::date as today),
+		quantity_stock as (select variant_id, sum(quantity)::int as stock from inventory_movements group by variant_id),
+		unit_stock as (select variant_id, count(*)::int as stock, count(*) filter (where condition = 'Baik')::int as good from inventory_units where archived_at is null group by variant_id),
+		rented as (select i.variant_id, sum(i.quantity)::int as amount from rental_items i join rental_transactions t on t.id = i.transaction_id where t.status = 'Sedang disewa' group by i.variant_id),
+		reserved as (select variant_id, sum(amount)::int as amount from (
+			select i.variant_id, i.quantity as amount from rental_items i join rental_transactions t on t.id = i.transaction_id cross join store_date d
+			where t.status in ('Reservasi', 'Siap diambil') and d.today between t.start_date and t.return_date
+			union all select i.variant_id, i.quantity from reservation_items i join reservations r on r.id = i.reservation_id cross join store_date d
+			where r.status in ('Draft', 'Dikonfirmasi', 'Siap diambil') and d.today between r.start_date and r.return_date
+		) values group by variant_id),
+		maintenance as (select variant_id, sum(quantity)::int as amount from maintenance_records where status not in ('Selesai', 'Tidak dapat diperbaiki') group by variant_id),
+		variants as (
+			select p.id as product_id, p.name, pv.low_stock_threshold,
+				case when p.tracking_mode = 'unit' then coalesce(u.stock, 0)
+					else coalesce(q.stock, 0) + coalesce(m.amount, 0) end as stock,
+				greatest(0, (case when p.tracking_mode = 'unit' then coalesce(u.good, 0) else coalesce(q.stock, 0) end)
+					- coalesce(rt.amount, 0) - coalesce(rs.amount, 0)) as available,
+				coalesce(rt.amount, 0) as rented, coalesce(rs.amount, 0) as reserved, coalesce(m.amount, 0) as maintenance
+			from product_variants pv join products p on p.id = pv.product_id
+			left join quantity_stock q on q.variant_id = pv.id left join unit_stock u on u.variant_id = pv.id
+			left join rented rt on rt.variant_id = pv.id left join reserved rs on rs.variant_id = pv.id
+			left join maintenance m on m.variant_id = pv.id where p.archived_at is null and pv.archived_at is null
+		)`;
 	const [summary] = await db.execute<{
 		products: number;
 		total: number;
@@ -179,35 +207,22 @@ export async function getDashboard() {
 		rented: number;
 		reserved: number;
 		maintenance: number;
-	}>(sql`
-		with quantity_stock as (select variant_id, sum(quantity)::int as stock from inventory_movements group by variant_id),
-		unit_stock as (select variant_id, count(*)::int as stock, count(*) filter (where condition = 'Baik')::int as good from inventory_units where archived_at is null group by variant_id),
-		rented as (select i.variant_id, sum(i.quantity)::int as amount from rental_items i join rental_transactions t on t.id = i.transaction_id where t.status = 'Sedang disewa' group by i.variant_id),
-		reserved as (select variant_id, sum(amount)::int as amount from (
-			select i.variant_id, i.quantity as amount from rental_items i join rental_transactions t on t.id = i.transaction_id where t.status in ('Reservasi', 'Siap diambil')
-			union all select i.variant_id, i.quantity from reservation_items i join reservations r on r.id = i.reservation_id where r.status in ('Draft', 'Dikonfirmasi', 'Siap diambil')
-		) values group by variant_id),
-		maintenance as (select variant_id, sum(quantity)::int as amount from maintenance_records where status not in ('Selesai', 'Tidak dapat diperbaiki') group by variant_id),
-		variants as (select pv.id, p.tracking_mode, coalesce(q.stock, u.stock, 0) as stock, coalesce(u.good, q.stock, 0) as usable, coalesce(rt.amount, 0) as rented, coalesce(rs.amount, 0) as reserved, coalesce(m.amount, 0) as maintenance from product_variants pv join products p on p.id = pv.product_id left join quantity_stock q on q.variant_id = pv.id left join unit_stock u on u.variant_id = pv.id left join rented rt on rt.variant_id = pv.id left join reserved rs on rs.variant_id = pv.id left join maintenance m on m.variant_id = pv.id where p.archived_at is null and pv.archived_at is null)
+	}>(sql`${inventory}
 		select (select count(*) from products where archived_at is null)::int as products,
-			coalesce(sum(stock), 0)::int as total, coalesce(sum(greatest(0, usable - rented - reserved)), 0)::int as available,
+			coalesce(sum(stock), 0)::int as total, coalesce(sum(available), 0)::int as available,
 			coalesce(sum(rented), 0)::int as rented, coalesce(sum(reserved), 0)::int as reserved, coalesce(sum(maintenance), 0)::int as maintenance from variants`);
 	const attention = await db.execute<{
 		id: string;
 		name: string;
 		available: number;
 		stock: number;
-		threshold: number;
-	}>(sql`
-		with stock as (select pv.product_id, coalesce(sum(m.quantity), 0)::int as amount from product_variants pv left join inventory_movements m on m.variant_id = pv.id group by pv.product_id),
-		units as (select pv.product_id, count(*) filter (where u.archived_at is null and u.condition = 'Baik')::int as amount from product_variants pv left join inventory_units u on u.variant_id = pv.id group by pv.product_id)
-		select p.id, p.name, case when p.tracking_mode = 'unit' then coalesce(u.amount, 0) else coalesce(s.amount, 0) end as available,
-			case when p.tracking_mode = 'unit' then coalesce(u.amount, 0) else coalesce(s.amount, 0) end as stock,
-			max(pv.low_stock_threshold)::int as threshold
-		from products p join product_variants pv on pv.product_id = p.id left join stock s on s.product_id = p.id left join units u on u.product_id = p.id
-		where p.archived_at is null and pv.archived_at is null group by p.id, p.name, p.tracking_mode, s.amount, u.amount
-		having case when p.tracking_mode = 'unit' then coalesce(u.amount, 0) else coalesce(s.amount, 0) end <= max(pv.low_stock_threshold)
-		order by available, p.name limit 3`);
+		maintenance: number;
+	}>(sql`${inventory}
+		select product_id as id, name, sum(available)::int as available, sum(stock)::int as stock,
+			sum(maintenance)::int as maintenance
+		from variants group by product_id, name
+		having bool_or(available <= low_stock_threshold or maintenance > 0)
+		order by available, name limit 3`);
 	const activities = await db.execute<{
 		id: string;
 		title: string;
@@ -231,7 +246,12 @@ export async function getDashboard() {
 			...row,
 			available: Number(row.available),
 			stock: Number(row.stock),
-			status: Number(row.available) === 0 ? 'Habis' : 'Stok rendah'
+			status:
+				Number(row.maintenance) > 0
+					? 'Perawatan'
+					: Number(row.available) === 0
+						? 'Habis'
+						: 'Stok rendah'
 		})),
 		activities: activities.map((row) => ({
 			id: row.id,

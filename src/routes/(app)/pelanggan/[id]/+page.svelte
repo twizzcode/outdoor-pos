@@ -94,7 +94,10 @@
 				</div>
 			</div>
 			<div class="flex flex-wrap gap-2">
-				<Button href={resolve('/(app)/transaksi/baru')} disabled={status === 'Diblokir'}>
+				<Button
+					href={`${resolve('/(app)/transaksi/baru')}?customerId=${encodeURIComponent(customer.id)}`}
+					disabled={status === 'Diblokir'}
+				>
 					<Plus />Buat penyewaan
 				</Button><Button href={editRoute()} variant="outline"><Edit3 />Edit</Button><Button
 					variant="destructive"
@@ -193,7 +196,7 @@
 									Pelanggan belum pernah menyewa barang.
 								</p>
 								<Button
-									href={resolve('/(app)/transaksi/baru')}
+									href={`${resolve('/(app)/transaksi/baru')}?customerId=${encodeURIComponent(customer.id)}`}
 									class="mt-4"
 									disabled={status === 'Diblokir'}
 								>

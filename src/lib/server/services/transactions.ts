@@ -16,6 +16,7 @@ import {
 import type { RentalTransaction, TransactionStatus } from '#lib/transactions/types';
 import { rentalSubtotal } from '#lib/transactions/calculation';
 import { listProducts } from './inventory';
+import { isPaymentMethod, isRentalDate as validDate, isRentalId, isRupiah } from './rental-input';
 
 type Executor = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type ItemInput = { variantId: string; quantity: number };
@@ -38,30 +39,27 @@ export class TransactionError extends Error {
 	}
 }
 
-function validDate(value: string) {
-	return (
-		/^\d{4}-\d{2}-\d{2}$/.test(value) &&
-		new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value
-	);
-}
 function normalize(input: TransactionInput) {
+	if (
+		!input ||
+		!isRentalId(input.customerId) ||
+		typeof input.notes !== 'string' ||
+		typeof input.paymentMethod !== 'string'
+	)
+		throw new TransactionError('Data transaksi tidak valid');
 	if (
 		!validDate(input.startDate) ||
 		!validDate(input.returnDate) ||
 		input.returnDate < input.startDate
 	)
 		throw new TransactionError('Periode transaksi tidak valid');
-	if (
-		!Number.isInteger(input.discount) ||
-		input.discount < 0 ||
-		!Number.isInteger(input.deposit) ||
-		input.deposit < 0
-	)
+	if (!isRupiah(input.discount) || !isRupiah(input.deposit))
 		throw new TransactionError('Nilai transaksi tidak valid');
-	if (!input.items.length) throw new TransactionError('Minimal satu barang wajib dipilih');
+	if (!Array.isArray(input.items) || !input.items.length)
+		throw new TransactionError('Minimal satu barang wajib dipilih');
 	const items = new Map<string, number>();
 	for (const item of input.items) {
-		if (!item.variantId || !Number.isInteger(item.quantity) || item.quantity < 1)
+		if (!item || !isRentalId(item.variantId) || !isRupiah(item.quantity) || item.quantity < 1)
 			throw new TransactionError('Barang transaksi tidak valid');
 		items.set(item.variantId, (items.get(item.variantId) ?? 0) + item.quantity);
 	}
@@ -217,8 +215,10 @@ export async function createTransaction(
 	paid?: number
 ) {
 	const value = normalize(input);
-	if (paid !== undefined && (!Number.isInteger(paid) || paid < 0 || paid > 2_147_483_647))
+	if (paid !== undefined && !isRupiah(paid))
 		throw new TransactionError('Jumlah pembayaran tidak valid');
+	if (paid !== undefined && !isPaymentMethod(value.paymentMethod))
+		throw new TransactionError('Metode pembayaran tidak valid');
 	return db.transaction(async (tx) => {
 		await assertCustomer(tx, value.customerId);
 		const variants = await lockVariants(
@@ -241,11 +241,16 @@ export async function createTransaction(
 				createdBy: actorId
 			})
 			.returning();
-		await insertItems(tx, transaction.id, value.items, variants);
+		const items = await insertItems(tx, transaction.id, value.items, variants);
 		if (paid !== undefined) {
+			const subtotal = rentalSubtotal(items, value.startDate, value.returnDate);
+			const rental = Math.max(0, subtotal - value.discount);
+			if (paid > rental + value.deposit)
+				throw new TransactionError('Pembayaran melebihi total transaksi');
+			const depositPaid = Math.min(paid, value.deposit);
 			const receipts = [
-				{ kind: 'rental', amount: paid },
-				{ kind: 'deposit', amount: value.deposit }
+				{ kind: 'rental', amount: paid - depositPaid },
+				{ kind: 'deposit', amount: depositPaid }
 			].filter(({ amount }) => amount > 0);
 			if (receipts.length)
 				await tx.insert(payments).values(
@@ -394,6 +399,19 @@ export async function assignUnits(
 	assignments: { variantId: string; unitIds: string[] }[],
 	_actorId: string | null
 ) {
+	if (
+		!Array.isArray(assignments) ||
+		!assignments.length ||
+		assignments.some(
+			(row) =>
+				!row ||
+				!isRentalId(row.variantId) ||
+				!Array.isArray(row.unitIds) ||
+				!row.unitIds.every(isRentalId)
+		) ||
+		new Set(assignments.map((row) => row.variantId)).size !== assignments.length
+	)
+		throw new TransactionError('Alokasi unit tidak valid');
 	return db.transaction(async (tx) => {
 		const [transaction] = await tx
 			.select()
@@ -452,7 +470,9 @@ export async function assignUnits(
 		await tx.delete(rentalItemUnits).where(
 			inArray(
 				rentalItemUnits.rentalItemId,
-				items.map((item) => item.id)
+				items
+					.filter((item) => assignments.some((row) => row.variantId === item.variantId))
+					.map((item) => item.id)
 			)
 		);
 		const rows = assignments.flatMap((assignment) => {
@@ -473,8 +493,8 @@ export async function recordPayment(
 	},
 	actorId: string | null
 ) {
-	if (!Number.isInteger(input.amount) || input.amount < 1 || input.amount > 2_147_483_647)
-		throw new TransactionError('Jumlah pembayaran tidak valid');
+	if (!isRupiah(input.amount) || input.amount < 1 || !isPaymentMethod(input.method))
+		throw new TransactionError('Jumlah atau metode pembayaran tidak valid');
 	if (!['rental', 'deposit', 'charge', 'adjustment'].includes(input.kind))
 		throw new TransactionError('Jenis pembayaran tidak valid');
 	return db.transaction(async (tx) => {
@@ -489,6 +509,26 @@ export async function recordPayment(
 			(input.kind === 'deposit' && transaction.status === 'Selesai')
 		)
 			throw new TransactionError('Pembayaran tidak dapat dicatat untuk status ini', 409);
+		if (input.kind === 'rental' || input.kind === 'deposit') {
+			const [received] = await tx
+				.select({ total: sql<number>`coalesce(sum(${payments.amount}), 0)`.mapWith(Number) })
+				.from(payments)
+				.where(and(eq(payments.transactionId, transaction.id), eq(payments.kind, input.kind)));
+			const items =
+				input.kind === 'rental'
+					? await tx.select().from(rentalItems).where(eq(rentalItems.transactionId, transaction.id))
+					: [];
+			const due =
+				input.kind === 'deposit'
+					? transaction.deposit
+					: Math.max(
+							0,
+							rentalSubtotal(items, transaction.startDate, transaction.returnDate) -
+								transaction.discount
+						);
+			if (received.total + input.amount > due)
+				throw new TransactionError('Pembayaran melebihi sisa tagihan');
+		}
 		const [payment] = await tx
 			.insert(payments)
 			.values({
@@ -500,6 +540,10 @@ export async function recordPayment(
 				actorId
 			})
 			.returning();
+		await tx
+			.update(rentalTransactions)
+			.set({ paymentMethod: input.method })
+			.where(eq(rentalTransactions.id, transaction.id));
 		return payment;
 	});
 }
@@ -512,68 +556,88 @@ async function viewRows(where?: ReturnType<typeof eq>) {
 		.where(where)
 		.orderBy(asc(rentalTransactions.createdAt));
 	return Promise.all(
-		rows.map(async ({ transaction, customer }): Promise<RentalTransaction> => {
-			const items = await db
-				.select({ item: rentalItems, productId: products.id })
-				.from(rentalItems)
-				.innerJoin(productVariants, eq(productVariants.id, rentalItems.variantId))
-				.innerJoin(products, eq(products.id, productVariants.productId))
-				.where(eq(rentalItems.transactionId, transaction.id));
-			const itemIds = items.map(({ item }) => item.id);
-			const unitRows = itemIds.length
-				? await db
-						.select({ rentalItemId: rentalItemUnits.rentalItemId, code: inventoryUnits.code })
-						.from(rentalItemUnits)
-						.innerJoin(inventoryUnits, eq(inventoryUnits.id, rentalItemUnits.unitId))
-						.where(inArray(rentalItemUnits.rentalItemId, itemIds))
-				: [];
-			const [paidRow] = await db
-				.select({ total: sql<number>`coalesce(sum(${payments.amount}), 0)::int` })
-				.from(payments)
-				.where(and(eq(payments.transactionId, transaction.id), eq(payments.kind, 'rental')));
-			const rentalItemsView = items.map(({ item, productId }) => ({
-				id: item.id,
-				productId,
-				productName: item.productName,
-				variantId: item.variantId,
-				variantName: item.variantName,
-				quantity: item.quantity,
-				packagePrice: item.packagePrice,
-				extraDailyPrice: item.extraDailyPrice,
-				unitCodes: unitRows.filter((unit) => unit.rentalItemId === item.id).map((unit) => unit.code)
-			}));
-			const total = Math.max(
-				0,
-				rentalSubtotal(rentalItemsView, transaction.startDate, transaction.returnDate) -
-					transaction.discount
-			);
-			const paid = paidRow?.total ?? 0;
-			const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(
-				new Date()
-			);
-			const status =
-				transaction.status === 'Sedang disewa' && transaction.returnDate < today
-					? 'Terlambat'
-					: transaction.status;
-			return {
-				id: transaction.id,
-				code: transaction.code,
-				customerId: customer.id,
-				customerName: customer.name,
-				customerPhone: customer.phone,
-				startDate: transaction.startDate,
-				returnDate: transaction.returnDate,
-				status: status as TransactionStatus,
-				paymentStatus: paid >= total ? 'Lunas' : paid > 0 ? 'DP' : 'Belum dibayar',
-				paymentMethod: transaction.paymentMethod,
-				items: rentalItemsView,
-				discount: transaction.discount,
-				deposit: transaction.deposit,
-				paid,
-				notes: transaction.notes,
-				createdAt: transaction.createdAt.toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' })
-			};
-		})
+		rows.map(
+			async ({ transaction, customer }): Promise<RentalTransaction & { depositPaid: number }> => {
+				const items = await db
+					.select({ item: rentalItems, productId: products.id })
+					.from(rentalItems)
+					.innerJoin(productVariants, eq(productVariants.id, rentalItems.variantId))
+					.innerJoin(products, eq(products.id, productVariants.productId))
+					.where(eq(rentalItems.transactionId, transaction.id));
+				const itemIds = items.map(({ item }) => item.id);
+				const unitRows = itemIds.length
+					? await db
+							.select({ rentalItemId: rentalItemUnits.rentalItemId, code: inventoryUnits.code })
+							.from(rentalItemUnits)
+							.innerJoin(inventoryUnits, eq(inventoryUnits.id, rentalItemUnits.unitId))
+							.where(inArray(rentalItemUnits.rentalItemId, itemIds))
+					: [];
+				const [paidRow] = await db
+					.select({
+						rental:
+							sql<number>`coalesce(sum(${payments.amount}) filter (where ${payments.kind} = 'rental'), 0)`.mapWith(
+								Number
+							),
+						deposit:
+							sql<number>`coalesce(sum(${payments.amount}) filter (where ${payments.kind} = 'deposit'), 0)`.mapWith(
+								Number
+							)
+					})
+					.from(payments)
+					.where(eq(payments.transactionId, transaction.id));
+				const rentalItemsView = items.map(({ item, productId }) => ({
+					id: item.id,
+					productId,
+					productName: item.productName,
+					variantId: item.variantId,
+					variantName: item.variantName,
+					quantity: item.quantity,
+					packagePrice: item.packagePrice,
+					extraDailyPrice: item.extraDailyPrice,
+					unitCodes: unitRows
+						.filter((unit) => unit.rentalItemId === item.id)
+						.map((unit) => unit.code)
+				}));
+				const total = Math.max(
+					0,
+					rentalSubtotal(rentalItemsView, transaction.startDate, transaction.returnDate) -
+						transaction.discount
+				);
+				const paid = paidRow?.rental ?? 0;
+				const depositPaid = paidRow?.deposit ?? 0;
+				const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(
+					new Date()
+				);
+				const status =
+					transaction.status === 'Sedang disewa' && transaction.returnDate < today
+						? 'Terlambat'
+						: transaction.status;
+				return {
+					id: transaction.id,
+					code: transaction.code,
+					customerId: customer.id,
+					customerName: customer.name,
+					customerPhone: customer.phone,
+					startDate: transaction.startDate,
+					returnDate: transaction.returnDate,
+					status: status as TransactionStatus,
+					paymentStatus:
+						paid >= total && depositPaid >= transaction.deposit
+							? 'Lunas'
+							: paid + depositPaid > 0
+								? 'DP'
+								: 'Belum dibayar',
+					paymentMethod: transaction.paymentMethod,
+					items: rentalItemsView,
+					discount: transaction.discount,
+					deposit: transaction.deposit,
+					paid,
+					depositPaid,
+					notes: transaction.notes,
+					createdAt: transaction.createdAt.toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' })
+				};
+			}
+		)
 	);
 }
 export function listTransactions() {

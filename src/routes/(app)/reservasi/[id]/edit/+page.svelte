@@ -5,6 +5,7 @@
 	import ReservationForm from '#lib/components/reservation-form.svelte';
 	import type { Reservation } from '#lib/reservations/types';
 	import type { PageProps } from './$types';
+	import { postRentalAction } from '../../../transaksi/rental-action';
 
 	let { data }: PageProps = $props();
 	function initialReservation() {
@@ -21,15 +22,16 @@
 				items: value.items.map(({ variantId, quantity }) => ({ variantId, quantity }))
 			})
 		);
-		const response = await fetch('', { method: 'POST', body });
-		if (!response.ok) {
-			toast.error('Reservasi gagal diperbarui');
-			return;
+		const result = await postRentalAction(location.pathname, body, 'Reservasi gagal diperbarui');
+		if (result.type === 'failure') {
+			toast.error(result.message);
+			return false;
 		}
 		toast.success('Reservasi diperbarui', {
 			description: 'Perubahan tersimpan.'
 		});
 		await goto(resolve('/(app)/reservasi/[id]', { id: value.id }));
+		return true;
 	}
 </script>
 

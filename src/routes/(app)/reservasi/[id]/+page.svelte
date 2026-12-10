@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { deserialize } from '$app/forms';
+	import { postRentalAction } from '../../transaksi/rental-action';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import {
@@ -35,16 +35,24 @@
 			: 0
 	);
 
+	let pending = $state(false);
+
 	async function changeStatus(status: string) {
+		if (pending) return false;
 		const body = new FormData();
 		body.set('status', status);
-		const response = await fetch('?/status', { method: 'POST', body });
-		if (!response.ok) {
-			toast.error('Status reservasi gagal diperbarui');
-			return false;
+		pending = true;
+		try {
+			const result = await postRentalAction('?/status', body, 'Status reservasi gagal diperbarui');
+			if (result.type === 'failure') {
+				toast.error(result.message);
+				return false;
+			}
+			await invalidateAll();
+			return true;
+		} finally {
+			pending = false;
 		}
-		await invalidateAll();
-		return true;
 	}
 
 	async function confirmReservation() {
@@ -64,15 +72,22 @@
 	}
 
 	async function convertReservation() {
-		convertOpen = false;
-		const response = await fetch('?/convert', { method: 'POST', body: new FormData() });
-		const result = deserialize<{ id: string }, { message: string }>(await response.text());
-		if (result.type !== 'success' || !result.data?.id) {
-			toast.error('Reservasi gagal dikonversi');
-			return;
+		if (pending) return;
+		pending = true;
+		try {
+			const result = await postRentalAction<{ id: string }>(
+				'?/convert',
+				new FormData(),
+				'Reservasi gagal dikonversi'
+			);
+			if (result.type === 'failure') return toast.error(result.message);
+			if (result.type !== 'success' || !result.data?.id) return;
+			convertOpen = false;
+			toast.success('Reservasi dikonversi menjadi transaksi');
+			await goto(resolve('/(app)/transaksi/[id]', { id: result.data.id }));
+		} finally {
+			pending = false;
 		}
-		toast.success('Reservasi dikonversi menjadi transaksi');
-		await goto(resolve('/(app)/transaksi/[id]', { id: result.data.id }));
 	}
 
 	function formatDate(value: string) {
@@ -111,9 +126,12 @@
 					>
 						<Edit />Edit
 					</Button>{/if}
-				{#if reservation.status === 'Draft'}<Button onclick={confirmReservation}>
+				{#if reservation.status === 'Draft'}<Button disabled={pending} onclick={confirmReservation}>
 						<Check />Konfirmasi
-					</Button>{:else if reservation.status === 'Dikonfirmasi'}<Button onclick={prepareItems}>
+					</Button>{:else if reservation.status === 'Dikonfirmasi'}<Button
+						disabled={pending}
+						onclick={prepareItems}
+					>
 						<PackageCheck />Siapkan barang
 					</Button>{:else if reservation.status === 'Siap diambil'}<Button
 						onclick={() => (convertOpen = true)}
@@ -229,6 +247,7 @@
 			</Dialog.Header><Dialog.Footer>
 				<Button variant="outline" onclick={() => (cancelOpen = false)}>Kembali</Button><Button
 					variant="destructive"
+					disabled={pending}
 					onclick={cancelReservation}
 				>
 					Batalkan reservasi
@@ -245,6 +264,7 @@
 				</Dialog.Description>
 			</Dialog.Header><Dialog.Footer>
 				<Button variant="outline" onclick={() => (convertOpen = false)}>Kembali</Button><Button
+					disabled={pending}
 					onclick={convertReservation}
 				>
 					<ShoppingBasket />Lanjutkan

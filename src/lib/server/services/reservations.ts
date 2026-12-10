@@ -13,6 +13,7 @@ import {
 } from '../db/schema';
 import type { Reservation, ReservationStatus } from '#lib/reservations/types';
 import { listProducts } from './inventory';
+import { isRentalDate as validDate, isRentalId, isRupiah } from './rental-input';
 
 type Executor = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type ReservationItemInput = { variantId: string; quantity: number };
@@ -35,13 +36,9 @@ export class ReservationError extends Error {
 	}
 }
 
-function validDate(value: string) {
-	return (
-		/^\d{4}-\d{2}-\d{2}$/.test(value) &&
-		new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value
-	);
-}
 function normalize(input: ReservationInput) {
+	if (!input || !isRentalId(input.customerId) || typeof input.notes !== 'string')
+		throw new ReservationError('Data reservasi tidak valid');
 	if (!['Draft', 'Dikonfirmasi', 'Siap diambil'].includes(input.status))
 		throw new ReservationError('Status reservasi tidak valid');
 	if (
@@ -50,14 +47,14 @@ function normalize(input: ReservationInput) {
 		input.returnDate < input.startDate
 	)
 		throw new ReservationError('Periode reservasi tidak valid');
-	if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(input.pickupTime))
+	if (typeof input.pickupTime !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(input.pickupTime))
 		throw new ReservationError('Jam pengambilan tidak valid');
-	if (!Number.isInteger(input.deposit) || input.deposit < 0)
-		throw new ReservationError('Deposit tidak valid');
-	if (!input.items.length) throw new ReservationError('Minimal satu barang wajib dipilih');
+	if (!isRupiah(input.deposit)) throw new ReservationError('Deposit tidak valid');
+	if (!Array.isArray(input.items) || !input.items.length)
+		throw new ReservationError('Minimal satu barang wajib dipilih');
 	const items = new Map<string, number>();
 	for (const item of input.items) {
-		if (!item.variantId || !Number.isInteger(item.quantity) || item.quantity < 1)
+		if (!item || !isRentalId(item.variantId) || !isRupiah(item.quantity) || item.quantity < 1)
 			throw new ReservationError('Barang reservasi tidak valid');
 		items.set(item.variantId, (items.get(item.variantId) ?? 0) + item.quantity);
 	}

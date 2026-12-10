@@ -4,11 +4,14 @@ import {
 	categories,
 	customers,
 	inventoryMovements,
+	maintenanceRecords,
 	payments,
 	products,
 	productVariants,
 	rentalItems,
 	rentalTransactions,
+	reservationItems,
+	reservations,
 	returnInspections,
 	returns
 } from '../db/schema';
@@ -23,7 +26,7 @@ const [category] = await db
 	.insert(categories)
 	.values({ name: `Laporan ${suffix}` })
 	.returning();
-const productName = `Tenda, "A"\n${suffix}`;
+const productName = `=Tenda, "A"\n${suffix}`;
 const [product] = await db
 	.insert(products)
 	.values({
@@ -136,7 +139,7 @@ assert.equal(productRow?.rentals, 1);
 assert.equal(productRow?.revenue, 300_000);
 assert.equal(report.revenue.reduce((sum, row) => sum + row.revenue, 0) >= 300_000, true);
 const csv = await reportCsv('7 hari');
-assert.match(csv, /"Tenda, ""A""\n[^\n]+"/);
+assert.match(csv, /"'=Tenda, ""A""\n[^\n]+"/);
 assert.match(csv, /300000/);
 
 await db.insert(inventoryMovements).values(
@@ -147,7 +150,44 @@ await db.insert(inventoryMovements).values(
 		reason
 	}))
 );
-const { activities } = await getDashboard();
+const [booking] = await db
+	.insert(reservations)
+	.values({
+		code: `REP-BOOK-${suffix}`,
+		customerId: customer.id,
+		startDate: today,
+		returnDate: today,
+		pickupTime: '10:00',
+		status: 'Dikonfirmasi'
+	})
+	.returning();
+await db.insert(reservationItems).values({
+	reservationId: booking.id,
+	variantId: variant.id,
+	quantity: 2,
+	productName,
+	variantName: 'Standar',
+	packagePrice: 100_000,
+	extraDailyPrice: 10_000
+});
+await db.insert(maintenanceRecords).values({
+	variantId: variant.id,
+	status: 'Selesai',
+	damageLevel: 'Ringan',
+	issue: 'Audit perawatan',
+	source: 'Pemeriksaan rutin',
+	location: 'Area perawatan',
+	estimatedCost: 50_000,
+	actualCost: 0,
+	completedAt: boundary
+});
+const { attention, activities } = await getDashboard();
+const lowStock = attention.find((row) => row.id === product.id);
+assert.equal(lowStock?.available, 0);
+assert.equal(lowStock?.stock, 2);
+assert.equal(lowStock?.status, 'Habis');
+const updatedReport = await getReport('7 hari');
+assert.equal(updatedReport.maintenance.find((row) => row.label === category.name)?.cost, 0);
 assert.ok(activities.filter(({ title }) => title === 'Pergerakan stok').length > 1);
 assert.equal(new Set(activities.map(({ id }) => id)).size, activities.length);
 assert.ok(activities.every(({ time }) => time !== 'Invalid Date'));

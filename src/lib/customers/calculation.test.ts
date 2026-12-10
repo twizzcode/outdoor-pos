@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict';
-import { customerMetrics } from './calculation';
+import { customerMetrics, validCustomerPhone } from './calculation';
+
+assert.ok(validCustomerPhone('+62 812-3456-7890'));
+assert.ok(validCustomerPhone('0812345678'));
+assert.ok(!validCustomerPhone('08--------'));
+assert.ok(!validCustomerPhone('081234567x'));
+assert.ok(!validCustomerPhone('0812345'));
 import type { RentalTransaction } from '#lib/transactions/types';
 
 const transaction = {
