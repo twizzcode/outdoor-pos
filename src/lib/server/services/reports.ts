@@ -104,7 +104,7 @@ export async function getReport(periodInput: ReportPeriod): Promise<ReportData> 
 		left join return_fees rf on rf.transaction_id = iv.transaction_id and rf.rental_item_id = iv.id
 		left join return_totals rt on rt.transaction_id = iv.transaction_id
 		group by p.id, p.name, c.name, ps.stock
-		order by revenue desc, p.name limit 10`);
+		order by revenue desc, p.name`);
 
 	const statusRows = await db.execute<{ status: string; count: number }>(sql`
 		with report_range as (${rangeSql(period)})
